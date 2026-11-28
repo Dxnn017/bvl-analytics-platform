@@ -258,29 +258,63 @@ def verificar_contexto_cloud(auth):
         f"batches/{auth['batch_id']}"
     )
 
+    # Solo se repite GET sobre el mismo batch mientras figura PENDING.
+    # No se crea otro batch ni se permite procesar sin observar RUNNING.
+    import time
+    from uuid import UUID
+
+    uuid_observado = None
     with AuthorizedSession(
         credenciales,
         max_refresh_attempts=0,
     ) as sesion:
-
-        respuesta = sesion.get(
-            "https://dataproc.googleapis.com/v1/"
-            + nombre,
-            timeout=15,
-        )
-
-        respuesta.raise_for_status()
-
-        batch = respuesta.json()
-
-    exigir(
-        batch["name"] == nombre
-        and batch["state"] == "RUNNING"
-        and batch["environmentConfig"][
-            "executionConfig"
-        ]["serviceAccount"] == CUENTA,
-        "Batch autorizado incompatible"
-    )
+        for consulta in range(1, 7):
+            respuesta = sesion.get(
+                "https://dataproc.googleapis.com/v1/" + nombre,
+                timeout=15,
+            )
+            respuesta.raise_for_status()
+            batch = respuesta.json()
+            exigir(isinstance(batch, dict),
+                   "Batch autorizado incompatible: respuesta no objeto")
+            config = batch.get("environmentConfig", {})
+            ejecucion = config.get("executionConfig", {}) if isinstance(config, dict) else {}
+            cuenta_batch = ejecucion.get("serviceAccount") if isinstance(ejecucion, dict) else None
+            estado = batch.get("state")
+            uuid_actual = batch.get("uuid")
+            print(json.dumps({
+                "event": "GOLD_BATCH_CONTEXT_OBSERVED",
+                "query": consulta,
+                "expected_name": nombre,
+                "observed_name": batch.get("name"),
+                "expected_service_account": CUENTA,
+                "observed_service_account": cuenta_batch,
+                "state": estado,
+                "uuid": uuid_actual,
+                "state_time": batch.get("stateTime"),
+            }, sort_keys=True), flush=True)
+            exigir(batch.get("name") == nombre,
+                   "Batch autorizado incompatible: nombre")
+            exigir(cuenta_batch == CUENTA,
+                   "Batch autorizado incompatible: cuenta de servicio")
+            try:
+                valido = isinstance(uuid_actual, str) and str(UUID(uuid_actual)) == uuid_actual
+            except (ValueError, TypeError, AttributeError):
+                valido = False
+            exigir(valido, "Batch autorizado incompatible: UUID ausente o invalido")
+            exigir(uuid_observado is None or uuid_actual == uuid_observado,
+                   "Batch autorizado incompatible: UUID cambio")
+            uuid_observado = uuid_actual
+            # Identidad y argumentos deben coincidir en cada respuesta.
+            exigir(batch.get("pysparkBatch", {}).get("args", []) == sys.argv[1:],
+                   "Argumentos del batch incompatibles")
+            if estado == "RUNNING":
+                break
+            exigir(estado == "PENDING",
+                   "Batch autorizado incompatible: estado " + repr(estado))
+            exigir(consulta < 6,
+                   "Batch autorizado incompatible: PENDING persistente")
+            time.sleep(2)
 
     exigir(
         batch["pysparkBatch"].get(
