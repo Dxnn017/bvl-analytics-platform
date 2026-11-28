@@ -1,0 +1,21 @@
+test_01_transferencia_completa (__main__.Tests.test_01_transferencia_completa) ... ok
+test_02_no_recrear_reserva (__main__.Tests.test_02_no_recrear_reserva) ... ok
+test_03_tres_cargas (__main__.Tests.test_03_tres_cargas) ... ok
+test_04_recuperacion_sin_duplicar (__main__.Tests.test_04_recuperacion_sin_duplicar) ... ok
+test_05_resultado_incierto (__main__.Tests.test_05_resultado_incierto) ... ok
+test_06_reserva_ajena (__main__.Tests.test_06_reserva_ajena) ... ok
+test_07_inventario_alterado (__main__.Tests.test_07_inventario_alterado) ... ok
+test_08_liberacion_bloqueada (__main__.Tests.test_08_liberacion_bloqueada) ... ok
+test_09_job_fallido (__main__.Tests.test_09_job_fallido) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 1.720s
+
+OK
+CONTROLES_FUNCIONALES_CLOUD: 9/9
+TRANSFERENCIA_SIMULADA_INTEGRADA: True
+RECUPERACION_DETERMINISTA_VALIDADA: True
+REPRESENTACION_INCIERTA_BLOQUEADA: True
+LIBERACION_AUTOMATICA: False
+GCP_EJECUTADO: False
+BIGQUERY_EJECUTADO: False

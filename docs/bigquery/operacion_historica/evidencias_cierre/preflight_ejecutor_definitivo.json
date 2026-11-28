@@ -1,0 +1,14 @@
+{
+  "status": "LOCAL_PREFLIGHT_ONLY",
+  "base_commit": "ef69fdeaabf951c01b0af4f6a2c5b040f91ac384",
+  "source_files": 192,
+  "source_rows": 110199,
+  "transfer_files": 9,
+  "load_jobs": 3,
+  "query_jobs": 12,
+  "scope_sha256": "2d2c063c484dc537dfbf75febec5b192b1a648e610fa5034fb6cafb3352eb510",
+  "quality_key_accredited": "b19da9a7bc0c801463003ad009223e5f5421204d5f83396f998d1fc89505439f",
+  "quality_key_operationally_ratified": false,
+  "execution_authorized": false,
+  "remote_operations": false
+}

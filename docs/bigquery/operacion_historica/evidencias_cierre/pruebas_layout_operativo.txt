@@ -1,0 +1,7 @@
+mercado_valor_diario PARTICION: fecha CLUSTERING: ['nemonico'] WRITE_EMPTY: PASS
+actividad_sab_diaria PARTICION: fecha CLUSTERING: ['codigo_sab'] WRITE_EMPTY: PASS
+empresa_trimestre PARTICION: fecha_fin_trimestre CLUSTERING: ['id_registro', 'rpj'] WRITE_EMPTY: PASS
+CONTROLES_LAYOUT_OPERATIVO: 12/12
+CONFIGURACIONES_CARGA_COMPLETAS: 3/3
+GCP_EJECUTADO: False
+BIGQUERY_EJECUTADO: False

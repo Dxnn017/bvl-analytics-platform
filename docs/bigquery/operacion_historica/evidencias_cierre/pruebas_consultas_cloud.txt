@@ -1,0 +1,18 @@
+actividad_sab_diaria calidad PASS
+actividad_sab_diaria particiones PASS
+actividad_sab_diaria esquema PASS
+actividad_sab_diaria indicadores PASS
+empresa_trimestre calidad PASS
+empresa_trimestre particiones PASS
+empresa_trimestre esquema PASS
+empresa_trimestre indicadores PASS
+mercado_valor_diario calidad PASS
+mercado_valor_diario particiones PASS
+mercado_valor_diario esquema PASS
+mercado_valor_diario indicadores PASS
+CONTROLES_CONSULTAS_CLOUD: 17/17
+CONSULTAS_STAGING_PREPARADAS: 12
+IDS_DETERMINISTAS: 12
+MATERIALIZACION_REPETIDA: False
+GCP_EJECUTADO: False
+BIGQUERY_EJECUTADO: False

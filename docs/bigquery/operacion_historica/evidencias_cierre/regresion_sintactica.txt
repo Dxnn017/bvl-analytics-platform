@@ -1,0 +1,20 @@
+adaptador_gcs_historico.py PASS
+adaptador_gold_oficial.py PASS
+conciliacion_cloud_integral.py PASS
+conciliar_validacion_historica.py PASS
+consultas_cloud_historicas.py PASS
+control_ejecucion_historica.py PASS
+ejecutor_historico_candidato.py PASS
+generar_confirmacion_historica_v2.py PASS
+generar_validaciones_historicas.py PASS
+identidad_operativa.py PASS
+igualdad_cloud_historica.py PASS
+operacion_historica_supervisada.py PASS
+orquestador_historico_local.py PASS
+politica_operativa_quality.py PASS
+preparador_carga_historica.py PASS
+puente_transferencia_reserva.py PASS
+sesion_cloud_historica.py PASS
+trazabilidad_carga_historica.py PASS
+MODULOS_COMPILADOS: 18
+REGRESION_SINTACTICA_OK
