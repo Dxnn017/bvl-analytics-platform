@@ -79,3 +79,174 @@ def query_config(jobs):
 
 def exigir_autorizacion_operativa(*args,**kwargs):
     raise PermissionError('Historical candidate only; no live executor')
+
+
+def presentar_o_recuperar_carga(
+    cliente_bq,
+    cliente_gcs,
+    contexto,
+    contratos,
+    inventario,
+    token,
+    producto,
+    *,
+    snapshot,
+    authorization,
+    signature,
+    quality_key,
+    trusted_key_sha256,
+    now,
+):
+    """Integracion local mediante clientes simulados.
+
+    Revalida autorizacion, reserva e inventario.
+    No reintenta una presentacion incierta.
+    No libera la reserva.
+    """
+
+    from copy import deepcopy
+    from google.cloud import bigquery
+    from google.api_core.exceptions import NotFound
+    from adaptador_gcs_historico import GCSHistoricoCandidato
+    from orquestador_historico_local import (
+        preparar_contexto,
+        planificar_staging,
+    )
+    from puente_transferencia_reserva import LOCK, canon
+
+    require(
+        isinstance(cliente_bq, Mock)
+        and isinstance(cliente_gcs, Mock),
+        'Clientes reales bloqueados'
+    )
+
+    require(producto in PRODUCTS, 'Producto incompatible')
+
+    scope = contexto['scope']
+
+    contexto_verificado = preparar_contexto(
+        snapshot,
+        scope['executor_commit'],
+        scope['batch_id'],
+        scope['run_id'],
+        scope['attempt_id'],
+        authorization,
+        signature,
+        quality_key,
+        trusted_key_sha256,
+        now,
+    )
+
+    require(
+        contexto_verificado == contexto,
+        'Autorizacion o contexto alterado'
+    )
+
+    staging = planificar_staging(
+        contexto_verificado,
+        contratos,
+        inventario,
+    )
+
+    plan = staging['plans'][producto]
+
+    config_esperada = staging['load_configs'][producto]
+
+    gcs = GCSHistoricoCandidato(cliente_gcs)
+
+    require(token['uri'] == LOCK, 'Reserva incompatible')
+
+    cuerpo_esperado = canon({
+        'batch_id': scope['batch_id'],
+        'run_id': scope['run_id'],
+        'attempt_id': scope['attempt_id'],
+        'version': scope['gold_version'],
+        'service_account': scope['service_account'],
+    })
+
+    def verificar_precondiciones():
+        require(
+            gcs.verificar_vigente(token) == cuerpo_esperado,
+            'Reserva no pertenece al intento'
+        )
+
+        gcs.verificar_inventario(inventario)
+
+    verificar_precondiciones()
+
+    identificador_job = plan['load_job_id']
+
+    try:
+
+        cliente_bq.get_job(
+            identificador_job,
+            project=PROJECT,
+            location=REGION,
+            retry=None,
+            timeout=60,
+        )
+
+        accion = 'RECOVERED'
+
+    except NotFound:
+
+        verificar_precondiciones()
+
+        config_sdk = bigquery.LoadJobConfig.from_api_repr(
+            deepcopy(config_esperada)
+        )
+
+        require(
+            config_sdk.write_disposition == 'WRITE_EMPTY',
+            'Disposicion incompatible'
+        )
+
+        require(
+            config_sdk.source_format == 'PARQUET',
+            'Formato incompatible'
+        )
+
+        try:
+
+            cliente_bq.load_table_from_uri(
+                plan['source_uris'],
+                plan['staging'],
+                job_id=identificador_job,
+                project=PROJECT,
+                location=REGION,
+                job_config=config_sdk,
+                retry=None,
+                timeout=60,
+            )
+
+        except Exception as exc:
+
+            raise RuntimeError(
+                'Presentacion incierta o fallida: '
+                'conservar reserva y recuperar job '
+                + identificador_job
+            ) from exc
+
+        accion = 'SUBMITTED'
+
+    raw = JobsCandidato(cliente_bq).recuperar(
+        identificador_job,
+        config_esperada,
+    )
+
+    require(
+        int(raw['statistics']['load']['outputRows'])
+        == ROWS[producto],
+        'Conteo de carga incompatible'
+    )
+
+    verificar_precondiciones()
+
+    return {
+        'action': accion,
+        'product': producto,
+        'job_id': identificador_job,
+        'job': raw,
+        'execution_authorized': False,
+        'remote_execution_verified': False,
+    }

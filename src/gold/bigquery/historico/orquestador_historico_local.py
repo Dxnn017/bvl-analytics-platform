@@ -252,3 +252,308 @@ def transferir_simulado(cliente, contexto, raiz_transferencia, inventarios_local
         raise TransferenciaInterrumpida(token,refs) from exc
     return {'lock':token,'inventory':refs,'inventory_sha256':digest(sorted(refs,key=lambda x:x['uri'])),
             'execution_authorized':False,'distributed_reservation_verified':False}
+
+
+def conciliar_staging_integral(
+    contexto,
+    staging,
+    origenes,
+    resultados,
+    complementarios,
+    contratos,
+):
+    """Ejecuta conciliacion local sobre resultados aportados.
+
+    No acredita que los resultados procedan de BigQuery.
+    No autoriza publicacion ni sustituye la verificacion cloud.
+    """
+
+    from adaptador_conciliacion_historica import (
+        conciliar_historico_completo_local,
+    )
+
+    require(
+        contexto['scope_sha256']
+        == staging['scope_sha256']
+        == digest(contexto['scope']),
+        'Alcance incompatible'
+    )
+
+    require(
+        contexto['execution_authorized'] is False
+        and staging['execution_authorized'] is False,
+        'Solo conciliacion candidata'
+    )
+
+    require(
+        set(origenes)
+        == set(resultados)
+        == set(complementarios)
+        == set(contratos)
+        == set(PRODUCTS),
+        'Conciliacion multiproducto incompleta'
+    )
+
+    for p in PRODUCTS:
+
+        require(
+            origenes[p]['version_id']
+            == contexto['scope']['gold_version'],
+            'Version de origen incompatible'
+        )
+
+        require(
+            origenes[p]['records_count']
+            == ROWS[p],
+            'Conteo de origen incompatible'
+        )
+
+        require(
+            origenes[p]['gold_contract_sha256']
+            == HASHES[p]
+            == contratos[p]['sha256'],
+            'Contrato de conciliacion incompatible'
+        )
+
+    informe = conciliar_historico_completo_local(
+        origenes,
+        resultados,
+        complementarios,
+        contratos,
+    )
+
+    return {
+        'status': 'LOCAL_FULL_RECONCILIATION_CANDIDATE',
+        'scope_sha256': contexto['scope_sha256'],
+        'transfer_inventory_sha256':
+            staging['inventory_sha256'],
+        'report': informe,
+        'report_sha256': digest(informe),
+        'execution_authorized': False,
+        'remote_results_verified': False,
+    }
+
+
+def evaluar_recuperacion_integral(
+    *,
+    job_state,
+    audit_state,
+    lock_owned,
+    jobs_active,
+    facturacion,
+    inventario_jobs_completo,
+):
+    """No libera reservas ni presenta nuevos jobs."""
+
+    if inventario_jobs_completo is not True:
+        return {
+            'decision': 'STOP_RETAIN_LOCK_REVIEW',
+            'reason': 'INCOMPLETE_JOB_INVENTORY',
+            'automatic_retry': False,
+            'automatic_release': False,
+        }
+
+    try:
+        total = billing_total(facturacion)
+
+    except (ValueError, TypeError, KeyError):
+
+        return {
+            'decision': 'STOP_RETAIN_LOCK_REVIEW',
+            'reason': 'INVALID_BILLING_EVIDENCE',
+            'automatic_retry': False,
+            'automatic_release': False,
+        }
+
+    decision = decidir_recuperacion(
+        job_state=job_state,
+        audit_state=audit_state,
+        lock_owned=lock_owned,
+        jobs_active=jobs_active,
+    )
+
+    return {
+        'decision': decision,
+        'bytes_billed': total,
+        'automatic_retry': False,
+        'automatic_release': False,
+        'execution_authorized': False,
+    }
+
+
+def evidencia_staging_integral(
+    contexto,
+    staging,
+    cargas,
+    inventario,
+    token,
+    facturacion,
+    origenes,
+    resultados,
+    complementarios,
+    contratos,
+):
+    """Genera evidencia local a partir del conciliador completo.
+
+    No acredita procedencia remota ni autoriza operaciones.
+    """
+
+    conciliacion = conciliar_staging_integral(
+        contexto,
+        staging,
+        origenes,
+        resultados,
+        complementarios,
+        contratos,
+    )
+
+    require(
+        conciliacion['report_sha256']
+        == digest(conciliacion['report']),
+        'Informe integral alterado'
+    )
+
+    require(
+        conciliacion['execution_authorized'] is False
+        and conciliacion['remote_results_verified'] is False,
+        'Solo evidencia candidata'
+    )
+
+    # Reutilizar controles previos de cargas, inventario,
+    # reserva y facturacion.
+    resumen = {
+        'status': 'LOCAL_RECONCILIATION_CANDIDATE',
+        'scope_sha256': contexto['scope_sha256'],
+        'transfer_inventory_sha256':
+            staging['inventory_sha256'],
+        'products': {
+            p: {'rows': ROWS[p], 'equal': True}
+            for p in PRODUCTS
+        },
+        'execution_authorized': False,
+    }
+
+    evidencia = evidencia_staging(
+        contexto,
+        staging,
+        cargas,
+        inventario,
+        resumen,
+        token,
+        facturacion,
+    )
+
+    # La firma FINAL debe vincular el informe integral,
+    # ademas de cargas, facturacion y alcance.
+    evidencia['reconciliation_sha256'] = digest({
+        'full_reconciliation': conciliacion,
+        'loads': cargas,
+        'billing': facturacion,
+        'bytes_billed': billing_total(facturacion),
+    })
+
+    return evidencia
+
+
+def preparar_final_integral(
+    contexto,
+    staging,
+    cargas,
+    inventario,
+    token,
+    facturacion,
+    origenes,
+    resultados,
+    complementarios,
+    contratos_conciliacion,
+    contratos_gold,
+    raw,
+    signature,
+    key,
+    key_sha,
+    now,
+):
+    """Entrada estricta candidata para la confirmacion final."""
+
+    scope = contexto['scope']
+
+    require(
+        digest(scope) == contexto['scope_sha256'],
+        'Alcance alterado'
+    )
+
+    require(
+        staging == planificar_staging(
+            contexto, contratos_gold, inventario
+        ),
+        'Plan staging alterado'
+    )
+
+    evidencia = evidencia_staging_integral(
+        contexto,
+        staging,
+        cargas,
+        inventario,
+        token,
+        facturacion,
+        origenes,
+        resultados,
+        complementarios,
+        contratos_conciliacion,
+    )
+
+    auth = validate_authorization(
+        raw,
+        signature,
+        key,
+        key_sha,
+        scope,
+        'FINAL',
+        now,
+        stage_evidence=evidencia,
+    )
+
+    from generar_confirmacion_historica_v2 import (
+        generar_confirmacion,
+    )
+
+    sql = generar_confirmacion(
+        contratos_gold,
+        scope['batch_id'],
+    )
+
+    require(
+        sql.startswith('ASSERT FALSE'),
+        'Bloqueo SQL ausente'
+    )
+
+    parametros = {
+        'batch_id': scope['batch_id'],
+        'run_id': scope['run_id'],
+        'attempt_id': scope['attempt_id'],
+        'gold_version': scope['gold_version'],
+        'snapshot_sha256': scope['snapshot_sha256'],
+        'transfer_sha256':
+            evidencia['transfer_inventory_sha256'],
+        'reconciliation_sha256':
+            evidencia['reconciliation_sha256'],
+        'authorization_sha256':
+            auth['authorization_sha256'],
+        'execution_scope_sha256': digest(scope),
+    }
+
+    return {
+        'status': 'LOCAL_FINAL_INTEGRAL_PLAN_BLOCKED',
+        'sql': sql,
+        'sql_sha256':
+            hashlib.sha256(sql.encode()).hexdigest(),
+        'parameters': parametros,
+        'job_id': job_id(
+            scope, 'confirm_historical'
+        ),
+        'maximum_bytes_billed':
+            next_query_cap(facturacion),
+        'stage_evidence': evidencia,
+        'execution_authorized': False,
+        'remote_results_verified': False,
+    }
