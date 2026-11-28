@@ -74,6 +74,13 @@ def planificar_staging(contexto, contratos, inventario):
             'createDisposition':'CREATE_IF_NEEDED','autodetect':False,
             'schema':{'fields':d['schema']},
             'maxBadRecords':0,'ignoreUnknownValues':False,
+            'timePartitioning':{
+                'type':'DAY',
+                'field':d['partition'],
+            },
+            'clustering':{
+                'fields':d['clustering'],
+            },
         }}
     return {'scope_sha256':digest(scope),'plans':p,'load_configs':configs,
             'inventory_sha256':digest(sorted(inventario,key=lambda x:x['uri'])),
