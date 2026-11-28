@@ -577,18 +577,23 @@ class IgualdadHistorica:
                 timeout=60,
             )
 
-            require(
-                iterador.total_rows == ROWS[producto],
-                "Conteo remoto incompatible"
-            )
-
             for pagina in iterador.pages:
 
                 self.consultas.verificar()
 
+                require(
+                    iterador.total_rows == ROWS[producto],
+                    "Conteo remoto incompatible"
+                )
+
                 for fila in pagina:
 
                     yield dict(fila.items())
+
+            require(
+                iterador.total_rows == ROWS[producto],
+                "Conteo remoto final incompatible"
+            )
 
         igualdad = comparar_registros(
             producto,

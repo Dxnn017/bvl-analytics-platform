@@ -13,6 +13,8 @@ from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
 
+import politica_operativa_quality as politica_quality
+
 from google.auth import impersonated_credentials
 from google.cloud import storage, bigquery
 from google.api_core.exceptions import NotFound
@@ -68,8 +70,8 @@ INVENTARIO_SHA = (
 
 # Valores pendientes de ratificacion independiente.
 # No se aceptan desde argumentos ordinarios del operador.
-QUALITY_KEY_SHA_RATIFICADO = None
-COMMIT_OPERATIVO_RATIFICADO = None
+# El commit se ratifica exclusivamente mediante una
+# politica externa firmada, posterior al commit Git.
 
 
 def sha(datos):
@@ -100,14 +102,12 @@ def escribir_exclusivo(ruta, documento):
 
 def exigir_politica_ratificada():
 
-    if (
-        QUALITY_KEY_SHA_RATIFICADO is None
-        or COMMIT_OPERATIVO_RATIFICADO is None
-    ):
+    require(
+        politica_quality.QUALITY_KEY_SHA256_RATIFICADO
+        is not None,
+        "QUALITY_KEY_NO_RATIFICADA"
+    )
 
-        raise PermissionError(
-            "POLITICA_OPERATIVA_NO_RATIFICADA"
-        )
 
 
 def cargar_materializacion(directorio):
@@ -223,6 +223,9 @@ class SesionHistorica:
         signature,
         quality_key,
         source_credentials,
+        politica_path,
+        politica_signature_path,
+        politica_key_path,
     ):
 
         exigir_politica_ratificada()
@@ -239,9 +242,38 @@ class SesionHistorica:
             text=True,
         ).strip()
 
+        self.commit = commit
+
+        self.politica_path = Path(
+            politica_path
+        ).resolve(strict=True)
+
+        self.politica_signature_path = Path(
+            politica_signature_path
+        ).resolve(strict=True)
+
+        self.politica_key_path = Path(
+            politica_key_path
+        ).resolve(strict=True)
+
+        self.politica = (
+            politica_quality.validar_politica_operativa(
+                self.politica_path,
+                self.politica_signature_path,
+                self.politica_key_path,
+                commit=self.commit,
+            )
+        )
+
         require(
-            commit == COMMIT_OPERATIVO_RATIFICADO,
-            "Commit operativo no ratificado"
+            self.politica["signature_verified"] is True,
+            "Politica operativa no verificada"
+        )
+
+        require(
+            sha(quality_key)
+            == self.politica["quality_key_sha256"],
+            "Clave de autorizacion distinta de Quality"
         )
 
         require(
@@ -258,6 +290,14 @@ class SesionHistorica:
         self.signature = signature
         self.quality_key = quality_key
 
+        self.policy_sha256 = (
+            self.politica["policy_sha256"]
+        )
+
+        self.trusted_quality_sha256 = (
+            self.politica["quality_key_sha256"]
+        )
+
         self.contexto = preparar_contexto(
             self.snapshot,
             commit,
@@ -267,7 +307,7 @@ class SesionHistorica:
             authorization,
             signature,
             quality_key,
-            QUALITY_KEY_SHA_RATIFICADO,
+            self.trusted_quality_sha256,
             datetime.now(timezone.utc),
         )
 
@@ -331,17 +371,69 @@ class SesionHistorica:
 
         exigir_politica_ratificada()
 
+        commit_actual = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],
+            cwd=self.repo,
+            text=True,
+        ).strip()
+
+        require(
+            commit_actual == self.commit,
+            "Commit operativo modificado"
+        )
+
+        require(
+            not subprocess.check_output(
+                ["git", "status", "--porcelain",
+                 "--untracked-files=no"],
+                cwd=self.repo,
+                text=True,
+            ).strip(),
+            "Repositorio operativo alterado"
+        )
+
+        politica_actual = (
+            politica_quality.validar_politica_operativa(
+                self.politica_path,
+                self.politica_signature_path,
+                self.politica_key_path,
+                commit=self.commit,
+            )
+        )
+
+        require(
+            politica_actual["policy_sha256"]
+            == self.policy_sha256,
+            "Politica operativa sustituida"
+        )
+
+        require(
+            politica_actual["quality_key_sha256"]
+            == self.trusted_quality_sha256,
+            "Clave Quality sustituida"
+        )
+
         require(
             digest(self.scope)
             == self.contexto["scope_sha256"],
             "Alcance alterado"
         )
 
+        require(
+            all(
+                self.scope.get(campo) == valor
+                for campo, valor in
+                politica_actual["scope"].items()
+                if campo in self.scope
+            ),
+            "Alcance distinto de politica Quality"
+        )
+
         evidencia = validate_authorization(
             self.authorization,
             self.signature,
             self.quality_key,
-            QUALITY_KEY_SHA_RATIFICADO,
+            self.trusted_quality_sha256,
             self.scope,
             "STAGING",
             datetime.now(timezone.utc),
