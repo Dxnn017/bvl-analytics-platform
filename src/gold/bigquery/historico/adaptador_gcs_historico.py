@@ -14,6 +14,63 @@ def generacion(g):
     return int(g)
 
 
+
+
+def validar_ruta_lectura(uri):
+
+    exigir(
+        isinstance(uri, str)
+        and uri.startswith("gs://"),
+        "URI invalida"
+    )
+
+    partes = uri[5:].split("/", 1)
+
+    exigir(len(partes) == 2, "URI incompleta")
+
+    bucket, nombre = partes
+
+    exigir(
+        all(
+            re.fullmatch(r"[A-Za-z0-9_.=-]+", p)
+            and p not in (".", "..")
+            for p in nombre.split("/")
+        ),
+        "Ruta invalida"
+    )
+
+    if bucket == "bvl26-gold-7f3a9c":
+
+        exigir(
+            uri.startswith((
+                "gs://bvl26-gold-7f3a9c/versions/",
+                PREFIX,
+            ))
+            and "staging" not in nombre.split("/"),
+            "Origen Gold prohibido"
+        )
+
+    elif bucket == "bvl26-control-7f3a9c":
+
+        if "staging" in nombre.split("/"):
+
+            exigir(
+                re.fullmatch(
+                    r"authorizations/bigquery/historical/"
+                    r"[A-Za-z0-9_]{1,80}/staging/"
+                    r"authorization[.](json|sig)",
+                    nombre,
+                ) is not None,
+                "Ruta STAGING Control prohibida"
+            )
+
+    else:
+
+        raise ValueError("Bucket no autorizado")
+
+    return uri
+
+
 class GCSHistoricoCandidato:
     def __init__(self, cliente):
         if not isinstance(cliente, Mock):
@@ -28,7 +85,7 @@ class GCSHistoricoCandidato:
 
     def leer_fijado(self, ref):
         uri = ref['uri']
-        exigir(uri.startswith(('gs://bvl26-gold-7f3a9c/versions/', PREFIX, 'gs://bvl26-control-7f3a9c/')) and '/staging/' not in uri, 'Origen prohibido')
+        validar_ruta_lectura(uri)
         g = generacion(ref['generation'])
         blob = self._blob(uri, g)
         datos = blob.download_as_bytes(if_generation_match=g, checksum='crc32c', retry=None, timeout=60)

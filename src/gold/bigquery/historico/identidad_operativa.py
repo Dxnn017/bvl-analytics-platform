@@ -75,13 +75,58 @@ def validar_alcance(
     return esperado
 
 
+# Identidad reportada en la acreditacion fisica.
+# Su habilitacion operativa requiere ratificacion independiente.
+OPERADOR_ACREDITADO = "pieroalexismendozasantos@gmail.com"
+
+
 def validar_identidad_fuente(credenciales):
 
     from google.oauth2.credentials import Credentials
+    from google.auth.transport.requests import AuthorizedSession
 
     require(
         isinstance(credenciales, Credentials),
         "Se requieren credenciales OAuth de usuario"
+    )
+
+    # Verificar la identidad de la credencial efectiva.
+    # No confiar en el usuario activo de gcloud ni en
+    # atributos locales editables de la credencial.
+    with AuthorizedSession(credenciales) as sesion:
+
+        respuesta = sesion.get(
+            "https://openidconnect.googleapis.com/v1/userinfo",
+            timeout=30,
+            allow_redirects=False,
+        )
+
+        require(
+            respuesta.status_code == 200,
+            "No fue posible acreditar identidad OAuth"
+        )
+
+        documento = respuesta.json()
+
+    require(
+        isinstance(documento, dict),
+        "Respuesta de identidad incompatible"
+    )
+
+    require(
+        documento.get("email") == OPERADOR_ACREDITADO,
+        "Operador OAuth no autorizado"
+    )
+
+    require(
+        documento.get("email_verified") is True,
+        "Correo OAuth no verificado"
+    )
+
+    require(
+        isinstance(documento.get("sub"), str)
+        and bool(documento["sub"].strip()),
+        "Identificador OAuth inexistente"
     )
 
     return True
