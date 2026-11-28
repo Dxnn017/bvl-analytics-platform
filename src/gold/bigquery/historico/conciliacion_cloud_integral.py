@@ -509,3 +509,125 @@ class ConciliacionCloudIntegral:
             )
 
         return documento
+
+    def preparar_confirmacion_candidata(
+        self,
+        authorization,
+        signature,
+    ):
+        """Prepara FINAL, sin presentar un job transaccional."""
+
+        from datetime import datetime, timezone
+
+        from orquestador_historico_local import (
+            preparar_final_integral,
+        )
+
+        sesion = self.sesion
+
+        self.consultas.verificar()
+
+        documento = json.loads(
+            (
+                sesion.journal
+                / "conciliacion_integral.json"
+            ).read_bytes()
+        )
+
+        require(
+            documento["status"]
+            == "STAGING_RECONCILIATION_PENDING_QUALITY",
+            "Conciliacion no disponible"
+        )
+
+        require(
+            documento["scope"] == sesion.scope
+            and documento["scope_sha256"]
+            == sesion.contexto["scope_sha256"]
+            and documento["policy_sha256"]
+            == sesion.policy_sha256,
+            "Conciliacion de otra sesion"
+        )
+
+        require(
+            documento["final_authorized"] is False,
+            "Estado de autorizacion incompatible"
+        )
+
+        transferencia = documento["transferencia"]
+
+        inventario = sesion.verificar_transferencia(
+            transferencia
+        )
+
+        require(
+            transferencia == self.consultas.transferencia,
+            "Transferencia sustituida"
+        )
+
+        facturacion = sorted(
+            self.consultas.facturacion_conocida(),
+            key=lambda j: j["id"],
+        )
+
+        require(
+            facturacion == documento["facturacion"],
+            "Facturacion modificada"
+        )
+
+        plan = preparar_final_integral(
+            sesion.contexto,
+            documento["staging"],
+            documento["cargas"],
+            inventario,
+            transferencia["lock"],
+            facturacion,
+            documento["origenes"],
+            documento["resultados"],
+            documento["complementarios"],
+            self.contratos,
+            sesion.contratos,
+            authorization,
+            signature,
+            sesion.quality_key,
+            sesion.trusted_quality_sha256,
+            datetime.now(timezone.utc),
+        )
+
+        require(
+            plan["stage_evidence"]
+            == documento["stage_evidence"],
+            "Evidencia FINAL incompatible"
+        )
+
+        require(
+            plan["sql"].startswith("ASSERT FALSE")
+            and plan["execution_authorized"] is False,
+            "Guarda FINAL incompatible"
+        )
+
+        self.consultas.verificar()
+
+        plan["independent_job_inventory_verified"] = False
+
+        plan["production_execution_blocked"] = True
+
+        plan["policy_sha256"] = sesion.policy_sha256
+
+        destino = (
+            sesion.journal
+            / "confirmacion_final_candidata.json"
+        )
+
+        if destino.exists():
+
+            require(
+                json.loads(destino.read_bytes()) == plan,
+                "Plan FINAL persistente incompatible"
+            )
+
+        else:
+
+            escribir_exclusivo(destino, plan)
+
+        return plan
