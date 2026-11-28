@@ -304,10 +304,40 @@ def verificar_contexto_cloud(auth):
         "spark.sql.session.timeZone": "UTC",
     }
 
+    exigir(
+        isinstance(propiedades, dict),
+        "Mapa de propiedades batch incompatible"
+    )
+
     for clave, valor in requeridas.items():
 
+        # La API Dataproc devuelve propiedades Spark con el
+        # prefijo de servicio "spark:"; tambien se admite el
+        # formato plano. No se aceptan aliases contradictorios.
+        alias = "spark:" + clave
+        presentes = [
+            propiedades[nombre]
+            for nombre in (clave, alias)
+            if nombre in propiedades
+        ]
+
         exigir(
-            propiedades.get(clave) == valor,
+            bool(presentes),
+            "Propiedad batch ausente: " + clave
+        )
+
+        exigir(
+            all(isinstance(v, str) for v in presentes),
+            "Propiedad batch incompatible: " + clave
+        )
+
+        exigir(
+            len(set(presentes)) == 1,
+            "Propiedad batch ambigua: " + clave
+        )
+
+        exigir(
+            presentes[0] == valor,
             "Propiedad batch incompatible: " + clave
         )
 
