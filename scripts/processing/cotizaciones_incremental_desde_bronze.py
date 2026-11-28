@@ -16,6 +16,15 @@ from uuid import uuid4
 
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
+try:
+    from scripts.processing.cotizaciones_gcs_f8_io import verify_context, exists_prefix, fingerprint_prefix
+except ModuleNotFoundError:
+    from cotizaciones_gcs_f8_io import verify_context, exists_prefix, fingerprint_prefix
+
+try:
+    from scripts.processing.f8_cotizaciones_resultado_gcs import persist_result
+except ModuleNotFoundError:
+    from f8_cotizaciones_resultado_gcs import persist_result
 
 KEYS = ["fecha_cotizacion", "valor"]
 PARTS = ["anio", "mes"]
@@ -30,7 +39,23 @@ def hdfs(*args, check=True):
     return p
 
 
+_GCS_CLIENT = None
+
+def gcs_client():
+    global _GCS_CLIENT
+    if _GCS_CLIENT is None:
+        from google.cloud import storage
+        _GCS_CLIENT = storage.Client(project='bvl-analytics-2026')
+    return _GCS_CLIENT
+
+def staging_exists(path):
+    if path.startswith('gs://'):
+        return exists_prefix(gcs_client(), path)
+    return hdfs('-test', '-e', path, check=False).returncode == 0
+
 def fingerprint(path):
+    if path.startswith('gs://'):
+        return fingerprint_prefix(gcs_client(), path)
     """Detecta cambios entre preparacion y publicacion por listado de archivos/bytes/mtime."""
     if hdfs("-test", "-e", path, check=False).returncode != 0:
         return None
@@ -100,6 +125,12 @@ def main():
     source.add_argument("--bronze", nargs="+", help="Archivo(s), directorio(s) o glob(s) JSON de Bronze HDFS")
     source.add_argument("--incoming-parquet", help="Lote ya normalizado, para pruebas y reutilizacion")
     ap.add_argument("--ingestion-date", help="Fecha YYYY-MM-DD requerida con --bronze")
+    ap.add_argument('--run-id', help='Identificador oficial asignado por Workflows')
+    ap.add_argument('--bronze-manifest-uri')
+    ap.add_argument('--bronze-manifest-generation')
+    ap.add_argument('--bronze-manifest-sha256')
+    ap.add_argument('--attempt-id', help='Intento F8 registrado por Workflows')
+    ap.add_argument('--audit-prefix', help='Prefijo create-only Quality Control')
     ap.add_argument("--current", default=DEFAULT_CURRENT)
     ap.add_argument("--stage-root", default=STAGE_ROOT)
     ap.add_argument("--allow-corrections", action="store_true",
@@ -114,9 +145,37 @@ def main():
     stage_root = args.stage_root.rstrip("/")
     if current == stage_root or current.startswith(stage_root + "/") or stage_root.startswith(current + "/"):
         raise SystemExit("ERROR: la ruta staging no puede solaparse con Silver vigente")
-    if not current.startswith("/datalake/bvl/") or not stage_root.startswith("/datalake/bvl/staging/"):
-        raise SystemExit("ERROR: las rutas deben pertenecer a /datalake/bvl/ y staging controlado")
-    run = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "_" + uuid4().hex[:8]
+    gcs_mode = current.startswith('gs://') or stage_root.startswith('gs://')
+    if gcs_mode:
+        if not args.attempt_id or not __import__('re').fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{7,90}', args.attempt_id):
+            raise SystemExit('ERROR: attempt_id F8 requerido')
+        expected_audit = (f'gs://bvl26-control-7f3a9c/audit/silver/cotizaciones/'
+                          f'run_id={args.run_id}/attempt_id={args.attempt_id}/')
+        if args.audit_prefix != expected_audit:
+            raise SystemExit('ERROR: prefijo auditoria fuera de run_id/attempt_id')
+        expected_stage = (f'gs://bvl26-silver-7f3a9c/staging/mercado_diario/cotizaciones/'
+                          f'run_id={args.run_id}/attempt_id={args.attempt_id}')
+        if stage_root != expected_stage:
+            raise SystemExit('ERROR: staging F8 fuera de run_id/attempt_id autorizado')
+        if not current.startswith('gs://bvl26-silver-7f3a9c/versions/mercado_diario/cotizaciones/version='):
+            raise SystemExit('ERROR: Silver vigente debe ser version inmutable')
+        if not (args.bronze and args.run_id and args.bronze_manifest_uri and
+                args.bronze_manifest_generation and args.bronze_manifest_sha256):
+            raise SystemExit('ERROR: GCS requiere Bronze, run_id y manifest fijado con generacion+SHA')
+        verified = verify_context(
+            gcs_client(), run_id=args.run_id, bronze_inputs=args.bronze,
+            bronze_manifest_uri=args.bronze_manifest_uri,
+            bronze_manifest_generation=args.bronze_manifest_generation,
+            bronze_manifest_sha256=args.bronze_manifest_sha256,
+            silver_current=current, stage_root=stage_root)
+        print('F8_PREFLIGHT|' + json.dumps(verified, sort_keys=True))
+        run = args.run_id
+    else:
+        if not current.startswith('/datalake/bvl/') or not stage_root.startswith('/datalake/bvl/staging/'):
+            raise SystemExit('ERROR: las rutas deben pertenecer a /datalake/bvl/ y staging controlado')
+        if args.run_id or args.bronze_manifest_uri or args.bronze_manifest_generation or args.bronze_manifest_sha256:
+            raise SystemExit('ERROR: referencias Workflows solo con rutas GCS')
+        run = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S') + '_' + uuid4().hex[:8]
     spark = (SparkSession.builder.appName("BVL-Cotizaciones-Stage-Meses-Afectados")
              .config("spark.sql.shuffle.partitions", "4")
              .config("spark.sql.parquet.compression.codec", "snappy")
@@ -171,12 +230,22 @@ def main():
         audit_path = output_dir / f"cotizaciones_{run}.json"
         def save_audit():
             audit_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+            if gcs_mode:
+                # Recibo durable antes de comunicar el estado a Workflows.
+                receipt = persist_result(
+                    gcs_client(), run_id=run, attempt_id=args.attempt_id,
+                    audit_prefix=args.audit_prefix, stage_uri=stage_root,
+                    report=report)
+                print('F8_RESULT|' + json.dumps(receipt, sort_keys=True), flush=True)
         print("\n========== AUDITORIA INCREMENTAL COTIZACIONES ==========")
         for k in ("silver_antes", "filas_lote", "repetidas_lote", "nuevas", "sin_cambio", "corregidas"):
             print(f"{k}: {report[k]}")
         if modified_count and not args.allow_corrections:
             report["estado"] = "BLOQUEADO_CORRECCIONES"
             save_audit()
+            if not gcs_mode:
+                print('F8_RESULT|' + json.dumps({'run_id': run,
+                      'estado': 'BLOQUEADO_CORRECCIONES', 'publicado': False}, sort_keys=True))
             print(f"AUDITORIA|{audit_path}")
             raise RuntimeError("Se encontraron correcciones: auditar y repetir con --allow-corrections si procede")
         if new_count + modified_count == 0:
@@ -184,6 +253,9 @@ def main():
             report["silver_despues_esperado"] = report["silver_antes"]
             save_audit()
             print("SIN_CAMBIOS|0 particiones modificadas; Silver vigente intacto")
+            if not gcs_mode:
+                print('F8_RESULT|' + json.dumps({'run_id': run, 'estado': 'SIN_CAMBIOS',
+                      'publicado': False, 'auditoria_local': str(audit_path)}, sort_keys=True))
             print(f"AUDITORIA|{audit_path}")
             return
         changed_keys = added.select(*KEYS).unionByName(modified_keys).distinct()
@@ -192,8 +264,8 @@ def main():
                              updates.select(*PARTS).distinct().collect()])
         if not partitions or any(y < 1900 or m < 1 or m > 12 for y, m in partitions):
             raise RuntimeError("Fechas invalidas: no es posible determinar particiones")
-        stage = f"{stage_root}/run_{run}"
-        if hdfs("-test", "-e", stage, check=False).returncode == 0:
+        stage = stage_root if gcs_mode else f"{stage_root}/run_{run}"
+        if staging_exists(stage):
             raise RuntimeError("La ruta staging ya existe")
         report.update(stage=stage, estado="PREPARANDO", particiones=[])
         for y, m in partitions:
@@ -230,6 +302,11 @@ def main():
         print(f"MANIFEST|{audit_path}")
         print(f"PARTICIONES_AFECTADAS|{len(partitions)}")
         print("SILVER_OFICIAL|SIN_CAMBIOS")
+        if not gcs_mode:
+            print('F8_RESULT|' + json.dumps({'run_id': run,
+                  'estado': 'STAGING_VALIDADO_NO_PUBLICADO',
+                  'stage': stage, 'particiones_afectadas': len(partitions),
+                  'publicado': False, 'auditoria_local': str(audit_path)}, sort_keys=True))
     finally:
         spark.stop()
 
