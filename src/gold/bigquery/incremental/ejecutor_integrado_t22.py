@@ -84,3 +84,60 @@ def ejecutar_bigquery_integrado(
     # No ejecutar hasta verificar lock y claim reales,
     # identidad operativa y configuracion firmada.
     return resultado
+
+
+from exclusion_gold_t22 import (
+    verificar_exclusion,
+)
+
+
+def verificar_exclusion_integrada(
+    cliente, preparacion, exclusion
+):
+    if preparacion["status"] != "PENDING_OPERATIONAL_EXCLUSION":
+        raise PermissionError("Preparacion incompatible")
+
+    if exclusion.get("status") != "EXCLUSION_VERIFIED_CANDIDATE":
+        raise PermissionError("Exclusion no verificada")
+
+    refs = exclusion["references"]
+    lock = exclusion["lock_document"]
+    claim = exclusion["claim_document"]
+
+    plan = preparacion["exclusion"]
+
+    for campo in (
+        "run_id", "attempt_id", "batch_id",
+        "authorization_sha256",
+    ):
+        if not (
+            lock[campo] == claim[campo] == preparacion[campo]
+        ):
+            raise PermissionError("Vinculacion incompatible")
+
+    if refs["lock"]["uri"] != plan["active_lock_uri"]:
+        raise PermissionError("Ruta lock incompatible")
+
+    if refs["claim"]["uri"] != plan["persistent_claim_uri"]:
+        raise PermissionError("Ruta claim incompatible")
+
+    if claim["lock"] != refs["lock"]:
+        raise PermissionError("Claim no vinculado al lock")
+
+    if verificar_exclusion(cliente, refs["lock"], lock) is not True:
+        raise PermissionError("Lock no verificado")
+
+    if verificar_exclusion(cliente, refs["claim"], claim) is not True:
+        raise PermissionError("Claim no verificado")
+
+    return {
+        "status": "EXCLUSION_BOUND_CANDIDATE",
+        "run_id": preparacion["run_id"],
+        "attempt_id": preparacion["attempt_id"],
+        "batch_id": preparacion["batch_id"],
+        "references": refs,
+        "execution_authorized": False,
+        "bigquery_committed": False,
+        "visible_as_production": False,
+        "ml_execution_allowed": False,
+    }
