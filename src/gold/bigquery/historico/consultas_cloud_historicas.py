@@ -4,6 +4,7 @@ No autoriza operaciones ni confirma tablas permanentes.
 """
 
 import json
+from cargas_historicas_rest import recuperar_carga, verificar_conteo, metadata_job
 
 from pathlib import Path
 
@@ -157,9 +158,9 @@ def preparar_consultas(repo, contexto, staging):
     return salida
 
 
-def registro_facturacion(job):
+def registro_facturacion(job, raw=None):
 
-    raw = job.to_api_repr()
+    raw = job.to_api_repr() if raw is None else raw
 
     ref = raw["jobReference"]
 
@@ -297,32 +298,10 @@ class ConsultasHistoricas:
 
             job = self.recuperar(jid)
 
-            raw = job.to_api_repr()
-
-            config = self.staging[
-                "load_configs"
-            ][producto]["load"]
-
-            require(
-                all(
-                    raw["configuration"]["load"].get(k) == v
-                    for k, v in config.items()
-                ),
-                "Configuracion de carga distinta"
-            )
-
-            require(
-                int(
-                    raw["statistics"]["load"]["outputRows"]
-                ) == self.staging[
-                    "plans"
-                ][producto]["rows"],
-                "Conteo de carga distinto"
-            )
-
-            registros.append(
-                registro_facturacion(job)
-            )
+            config = self.staging['load_configs'][producto]
+            raw = recuperar_carga(self.sesion, job, jid, config)
+            verificar_conteo(raw, self.staging['plans'][producto]['rows'], config, self.transferencia['inventory'])
+            registros.append(registro_facturacion(job, raw))
 
         for producto in PRODUCTS:
 
@@ -353,11 +332,9 @@ class ConsultasHistoricas:
 
                     continue
 
-                self.validar_query(job, plan)
+                raw = self.validar_query(job, plan)
 
-                registros.append(
-                    registro_facturacion(job)
-                )
+                registros.append(registro_facturacion(job, raw))
 
         billing_total(registros)
 
@@ -365,7 +342,7 @@ class ConsultasHistoricas:
 
     def validar_query(self, job, plan):
 
-        raw = job.to_api_repr()
+        raw = metadata_job(self.sesion, plan["job_id"])
 
         require(
             raw["jobReference"] == {
@@ -419,6 +396,8 @@ class ConsultasHistoricas:
             },
             "Intencion de consulta conflictiva"
         )
+
+        return raw
 
     def ejecutar(self, producto, tipo):
 
@@ -505,17 +484,17 @@ class ConsultasHistoricas:
                 timeout=60,
             )
 
-        self.validar_query(job, plan)
+        raw = self.validar_query(job, plan)
 
-        if job.state != "DONE":
+        if raw["status"]["state"] != "DONE":
 
             return {
                 "job_id": jid,
-                "status": job.state,
+                "status": raw["status"]["state"],
                 "confirmed": False,
             }
 
-        registro = registro_facturacion(job)
+        registro = registro_facturacion(job, raw)
 
         self.verificar()
 

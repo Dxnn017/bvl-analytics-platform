@@ -396,7 +396,8 @@ class ConciliacionCloudIntegral:
 
             job = consultas.recuperar(jid)
 
-            registro = registro_facturacion(job)
+            raw_fact = recuperar_carga(sesion, job, jid, staging["load_configs"][producto])
+            registro = registro_facturacion(job, raw_fact)
 
             require(
                 registro["id"] == jid,
@@ -404,7 +405,7 @@ class ConciliacionCloudIntegral:
             )
 
             config = staging['load_configs'][producto]
-            raw_carga = recuperar_carga(sesion, job, jid, config)
+            raw_carga = raw_fact
             verificar_conteo(raw_carga, ROWS[producto], config, consultas.transferencia['inventory'])
             cargas[producto] = raw_carga
 

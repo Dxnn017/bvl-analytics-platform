@@ -55,14 +55,20 @@ def obtener_rest(credenciales, jid):
 
 def recuperar_carga(sesion, job, jid, config):
     sesion.revalidar()
-    raw = job.to_api_repr()
+    raw = obtener_rest(sesion._credenciales, jid)
+    sesion.revalidar()
     verificar_identidad_config(raw, jid, config)
     if raw['status']['state'] == 'DONE':
         stats = raw.get('statistics', {}).get('load', {})
-        if any(stats.get(k) is None for k in ('outputRows', 'badRecords', 'inputFiles', 'inputFileBytes')):
-            raw = obtener_rest(sesion._credenciales, jid)
-            sesion.revalidar()
-            verificar_identidad_config(raw, jid, config)
-            require(raw['status']['state'] == 'DONE', 'Estado REST incompatible')
+        require(all(stats.get(k) is not None for k in ('outputRows','badRecords','inputFiles','inputFileBytes')), 'Estadisticas REST incompletas')
+    return raw
+
+
+def metadata_job(sesion, jid):
     sesion.revalidar()
+    raw = obtener_rest(sesion._credenciales, jid)
+    sesion.revalidar()
+    require(raw['jobReference'] == {'projectId':PROJECT,'location':REGION,'jobId':jid}, 'Identidad REST incompatible')
+    require(raw['status']['state'] in ('PENDING','RUNNING','DONE'), 'Estado REST incompatible')
+    require(not raw['status'].get('errorResult') and not raw['status'].get('errors'), 'Job con errores')
     return raw

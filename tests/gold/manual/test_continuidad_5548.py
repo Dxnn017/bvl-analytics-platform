@@ -68,13 +68,13 @@ def test_fallback_rest(config, monkeypatch):
     carga.verificar_conteo(r,21911,config,[{'uri':'gs://test/x','size_bytes':10}])
 
 
-def test_sdk_completo_no_rest(config, monkeypatch):
+def test_sdk_completo_rest_autoritativo(config, monkeypatch):
     r = remoto(config)
-    rest = Mock(side_effect=AssertionError('REST innecesario'))
+    rest = Mock(return_value=r)
     monkeypatch.setattr(carga,'obtener_rest',rest)
     assert carga.recuperar_carga(SimpleNamespace(revalidar=Mock(),_credenciales=object()),
         SimpleNamespace(to_api_repr=lambda:r),'job',config) == r
-    rest.assert_not_called()
+    rest.assert_called_once()
 
 
 @pytest.mark.parametrize('campo,valor',[('outputRows','21910'),('badRecords','1'),('inputFiles','2'),('inputFileBytes','11')])

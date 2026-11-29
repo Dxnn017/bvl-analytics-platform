@@ -27,7 +27,8 @@ LOCK_SHA = '92611f65d019f6cff8cb77cb6313afaee757ece6361f96c0b6f3becb0f733438'
 INVENTORY_SHA = '0ca9c0814b8afe6dec369cddd4c711f72b654e999e4afcd99099c0d08d8169d7'
 SCOPE_SHA = '874006788e7131d8f27a752a84148d03177e843c5c817a69ba94c46c1d873f43'
 RECOVERY_END = utc('2026-11-29T07:55:59Z')
-SCHEMA = 'BVL-BQ-STAGING-CONTINUITY-5548-v1'
+SCHEMA = 'BVL-BQ-STAGING-CONTINUITY-5548-v2'
+PREVIOUS = '7124f7f688629577504b0c9b75e13f68dccdf2bd'
 EXPECTED = {
     'politica_candidata.json': 'dde449cdcfea380ceae20a222afc2f66c11cacbc733428d450256604d61cff73',
     'ratificacion_quality_candidata.json': '65bddf6f7dc542145ea372996424b31c9015d4be35c7675fc37cae32f5625e84',
@@ -85,10 +86,10 @@ def original(repo, raiz, q):
     return raw, raiz, snapshot, propuestos, contexto, contratos, evidencia
 
 
-def alcance(repo, raiz, q):
-    commit = commit_limpio(repo)
+def alcance(repo, raiz, q, anterior=False):
+    commit = PREVIOUS if anterior else commit_limpio(repo)
     parents = subprocess.check_output(['git', 'rev-list', '--parents', '-n', '1', commit], cwd=repo, text=True).split()
-    require(parents == [commit, ORIGINAL], 'Continuidad requiere un unico commit hijo del original')
+    require(parents == [commit, ORIGINAL if anterior else PREVIOUS], 'Cadena de commits incompatible')
     raw, raiz, snapshot, propuestos, contexto, contratos, politica = original(repo, raiz, q)
     journal = raiz / ('operacion_' + ATTEMPT)
     docs = {n: bytes_archivo(journal / n) for n in JOURNAL_NAMES}
@@ -114,7 +115,7 @@ def alcance(repo, raiz, q):
     sab = leer(docs['diagnostico_sab_api.json'])
     verificar_identidad_config(sab, SAB_JOB, cfg)
     verificar_conteo(sab, 21911, cfg, t['inventory'])
-    return {
+    scope = {
         'original_executor_commit': ORIGINAL, 'continuation_executor_commit': commit,
         'original_scope': contexto['scope'], 'original_scope_sha256': SCOPE_SHA,
         'original_documents_sha256': {n:sha(b) for n,b in raw.items()},
@@ -128,6 +129,20 @@ def alcance(repo, raiz, q):
         'allow_final': False, 'allow_release': False,
         'recovery_not_after_utc': fecha(RECOVERY_END),
     }
+    if not anterior:
+        prevraw = bytes_archivo(journal/'continuidad_5548.json')
+        prevsig = bytes_archivo(journal/'continuidad_5548.sig')
+        require(sha(prevraw) == '0a9fdc6827f8e458911d4fa8de11642e40f32923c765d94d1e48f8330be01586', 'Continuidad previa sustituida')
+        prev = leer(prevraw)
+        esperado = {'schema_version':'BVL-BQ-STAGING-CONTINUITY-5548-v1',
+            'purpose':'CONTINUE_EXISTING_STAGING_ONLY','scope':alcance(repo,raiz,q,anterior=True),
+            'not_before_utc':prev['not_before_utc'],'expires_at_utc':prev['expires_at_utc']}
+        validar_documento(prevraw, prevsig, raw['quality_public_kms.pem'], esperado, utc(prev['not_before_utc']))
+        require(utc(prev['not_before_utc']) <= datetime.now(timezone.utc), 'Continuidad previa futura')
+        scope['previous_continuity_commit'] = PREVIOUS
+        scope['original_journal_sha256'].update({'continuidad_5548.json':sha(prevraw),'continuidad_5548.sig':sha(prevsig)})
+    return scope
+
 
 
 def documento(repo, raiz, q, inicio, fin):
@@ -251,7 +266,7 @@ def main():
     recovery.refresh(Request())
     require(recovery.valid, 'Recovery no disponible')
     # Conservar la firma nueva como evidencia separada, sin reemplazar las originales.
-    for nombre, raw in [('continuidad_5548.json', sesion._raw_cont), ('continuidad_5548.sig',sesion._sig_cont)]:
+    for nombre, raw in [('continuidad_5548E.json', sesion._raw_cont), ('continuidad_5548E.sig',sesion._sig_cont)]:
         dest = sesion.journal/nombre
         if dest.exists():
             require(bytes_archivo(dest)==raw, 'Continuidad persistente incompatible')
