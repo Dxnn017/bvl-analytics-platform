@@ -219,6 +219,7 @@ def conciliar_inventario(
         independent_listing_complete is not True
         or not registros
         or faltantes
+        or esperados_no_observados
         or no_previstos
         or sin_journal
     ):

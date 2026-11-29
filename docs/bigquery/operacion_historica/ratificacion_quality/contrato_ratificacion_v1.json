@@ -1,0 +1,28 @@
+{
+  "schema_version": "BVL-BQ-QUALITY-KEY-RATIFICATION-v1",
+  "purpose": "HISTORICAL_QUALITY_KEY_RATIFICATION",
+  "status": "CANDIDATO_PARA_REVISION_QUALITY",
+  "trust_anchor_sha256": "b19da9a7bc0c801463003ad009223e5f5421204d5f83396f998d1fc89505439f",
+  "kms_key_version": "projects/bvl-analytics-2026/locations/southamerica-west1/keyRings/bvl-bronze-release-329c/cryptoKeys/quality-approved-signer/cryptoKeyVersions/1",
+  "signature_algorithm": "EC_SIGN_P256_SHA256",
+  "required_signed_documents": [
+    "QUALITY_KEY_RATIFICATION",
+    "OPERATING_POLICY",
+    "STAGING_AUTHORIZATION"
+  ],
+  "commit_binding_required": true,
+  "policy_sha256_binding_required": true,
+  "clean_tracked_repository_required": true,
+  "validity_required": true,
+  "operator_selected_trust_anchor_allowed": false,
+  "operator_signature_allowed": false,
+  "max_query_bytes": 104857600,
+  "max_attempt_bytes": 5368709120,
+  "max_load_jobs": 3,
+  "token_lifetime_seconds": 900,
+  "automatic_retries": 0,
+  "automatic_release": false,
+  "executor_can_release": false,
+  "execution_authorized": false,
+  "publication_authorized": false
+}
