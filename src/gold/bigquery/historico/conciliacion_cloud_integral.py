@@ -418,11 +418,13 @@ class ConciliacionCloudIntegral:
             for p in PRODUCTS
         } | set(respuestas_jobs)
 
+        fallo = None
+        if hasattr(sesion, 'fallo_acreditado'):
+            fallo, registro_fallo = sesion.fallo_acreditado()
+            ids_esperados.add(registro_fallo['id'])
         require(
-            len(facturacion) == 15
-            and {
-                j["id"] for j in facturacion
-            } == ids_esperados,
+            len(facturacion) == (16 if fallo is not None else 15)
+            and {j["id"] for j in facturacion} == ids_esperados,
             "Inventario conocido incompleto"
         )
 
@@ -494,6 +496,10 @@ class ConciliacionCloudIntegral:
                 False,
         }
 
+        if fallo is not None:
+            documento['failed_query_preserved'] = fallo
+            documento['billing_includes_failed_query'] = True
+            documento['bytes_billed_is_conservative_upper_bound'] = fallo['billing_is_upper_bound']
         if hasattr(sesion, '_raw_cont'):
             from sesion_cloud_historica import sha
             documento['continuity_authorization_sha256'] = sha(sesion._raw_cont)

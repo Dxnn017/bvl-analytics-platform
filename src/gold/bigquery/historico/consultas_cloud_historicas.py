@@ -263,6 +263,8 @@ class ConsultasHistoricas:
             sesion.contexto,
             self.staging,
         )
+        if hasattr(sesion, 'planes_reconciliacion'):
+            self.planes = sesion.planes_reconciliacion(self.staging)
 
     def verificar(self):
 
@@ -336,6 +338,8 @@ class ConsultasHistoricas:
 
                 registros.append(registro_facturacion(job, raw))
 
+        if hasattr(self.sesion, 'fallo_acreditado'):
+            registros.append(self.sesion.fallo_acreditado()[1])
         billing_total(registros)
 
         return registros
@@ -362,6 +366,10 @@ class ConsultasHistoricas:
             "Configuracion de consulta incompatible"
         )
 
+        if "parameters" in plan:
+            from reconciliacion_5548G import verificar_parametros
+            verificar_parametros(config, plan["parameters"])
+
         limite = int(
             config["maximumBytesBilled"]
         )
@@ -387,17 +395,20 @@ class ConsultasHistoricas:
         )
 
         require(
-            intencion == {
-                "job_id": plan["job_id"],
-                "sql_sha256": plan["sql_sha256"],
-                "scope_sha256":
-                    self.sesion.contexto["scope_sha256"],
-                "maximum_bytes_billed": limite,
-            },
+            intencion == self.intencion(plan, limite),
             "Intencion de consulta conflictiva"
         )
 
         return raw
+
+    def intencion(self, plan, limite):
+        result = {"job_id": plan["job_id"], "sql_sha256": plan["sql_sha256"],
+                  "scope_sha256": self.sesion.contexto["scope_sha256"],
+                  "maximum_bytes_billed": limite}
+        if "parameters" in plan:
+            result["parameters"] = plan["parameters"]
+            result["continuity_authorization_sha256"] = sha(self.sesion._raw_cont)
+        return result
 
     def ejecutar(self, producto, tipo):
 
@@ -438,6 +449,13 @@ class ConsultasHistoricas:
                 maximum_bytes_billed=limite,
             )
 
+            if "parameters" in plan:
+                config.query_parameters = [
+                    bigquery.ScalarQueryParameter(p["name"], "INT64", int(p["parameterValue"]["value"]))
+                    for p in plan["parameters"]
+                ]
+                from reconciliacion_5548G import verificar_parametros
+                verificar_parametros(config.to_api_repr()["query"], plan["parameters"])
             self.verificar()
 
             estimacion = self.sesion.bq.query(
@@ -460,13 +478,7 @@ class ConsultasHistoricas:
 
             escribir_exclusivo(
                 marcador,
-                {
-                    "job_id": jid,
-                    "sql_sha256": plan["sql_sha256"],
-                    "scope_sha256":
-                        self.sesion.contexto["scope_sha256"],
-                    "maximum_bytes_billed": limite,
-                },
+                self.intencion(plan, limite),
             )
 
             config.dry_run = False
@@ -477,6 +489,7 @@ class ConsultasHistoricas:
                 plan["sql"],
                 job_id=jid,
                 job_config=config,
+                **({"api_method": bigquery.enums.QueryApiMethod.INSERT} if "parameters" in plan else {}),
                 project=PROJECT,
                 location=REGION,
                 retry=None,

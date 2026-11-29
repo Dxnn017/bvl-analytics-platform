@@ -86,8 +86,9 @@ def original(repo, raiz, q):
     return raw, raiz, snapshot, propuestos, contexto, contratos, evidencia
 
 
-def alcance(repo, raiz, q, anterior=False):
-    commit = PREVIOUS if anterior else commit_limpio(repo)
+def alcance(repo, raiz, q, anterior=False, *, commit_historico=None):
+    require(commit_historico is None or (not anterior and commit_historico == 'a4d1c476ade2a7b5327c2703e74aab4a0804b4b3'), 'Commit historico no admitido')
+    commit = PREVIOUS if anterior else (commit_historico or commit_limpio(repo))
     parents = subprocess.check_output(['git', 'rev-list', '--parents', '-n', '1', commit], cwd=repo, text=True).split()
     require(parents == [commit, ORIGINAL if anterior else PREVIOUS], 'Cadena de commits incompatible')
     raw, raiz, snapshot, propuestos, contexto, contratos, politica = original(repo, raiz, q)
@@ -181,7 +182,7 @@ class SesionContinuidad(SesionHistorica):
         self._raw_cont = bytes_archivo(self.candidato)
         self._sig_cont = bytes_archivo(self.firma_continuidad)
         c = leer(self._raw_cont)
-        self._expected = documento(self.repo, self.raiz, self.q, c['not_before_utc'], c['expires_at_utc'])
+        self._expected = self.documento_esperado(c)
         self.revalidar()
         validar_identidad_fuente(source_credentials)
         from google.auth import impersonated_credentials
@@ -193,6 +194,9 @@ class SesionContinuidad(SesionHistorica):
         self.bq = bigquery.Client(project=PROJECT, location=REGION, credentials=self._credenciales)
         self.gcs = GCSHistoricoReal(self.storage, self)
         self.verificar_transferencia(leer(bytes_archivo(self.journal/'transferencia_completa.json')))
+
+    def documento_esperado(self, c):
+        return documento(self.repo, self.raiz, self.q, c['not_before_utc'], c['expires_at_utc'])
 
     def revalidar(self):
         require(commit_limpio(self.repo) == self.commit, 'Commit correctivo modificado')
