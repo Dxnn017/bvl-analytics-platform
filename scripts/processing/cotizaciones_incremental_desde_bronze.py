@@ -81,7 +81,9 @@ def fingerprint(path):
     return hashlib.sha256("\n".join(sorted(lines)).encode("utf-8")).hexdigest()
 
 
-def load_bronze(spark, paths, when, verified_documents=None):
+def load_bronze(spark, paths, when, verified_documents=None, dataset="smv/cotizaciones"):
+    if dataset not in ("smv/cotizaciones", "bvl/cotizaciones"):
+        raise RuntimeError("Fuente Bronze no reconocida")
     if verified_documents is None:
         wrappers = spark.read.option("multiLine", "true").json(paths)
     else:
@@ -101,7 +103,9 @@ def load_bronze(spark, paths, when, verified_documents=None):
     missing = [c for c in expected if c not in raw.columns]
     if missing:
         raise RuntimeError(f"Bronze: faltan columnas {missing}")
-    df = (raw.select(
+    if dataset == 'bvl/cotizaciones' and 'Moneda' not in raw.columns:
+        raise RuntimeError('Bronze BVL: moneda ausente; prohibido perder divisa')
+    columns = [
         F.col("FechaCotizacion").alias("fecha_cotizacion_raw"),
         F.col("Valor").alias("valor"),
         F.col("Descripcion").alias("descripcion"),
@@ -114,14 +118,25 @@ def load_bronze(spark, paths, when, verified_documents=None):
         F.col("Promedio_Actual").cast("double").alias("promedio_actual"),
         F.col("Monto_Negociado").cast("double").alias("monto_negociado"),
         F.col("FechaRegistro").alias("fecha_registro_raw")
-    ).withColumn("fecha_cotizacion", F.to_date(F.substring("fecha_cotizacion_raw", 1, 10), "dd/MM/yyyy"))
+    ]
+    if dataset == 'bvl/cotizaciones':
+        columns.append(F.col('Moneda').alias('Moneda'))
+    df = (raw.select(*columns).withColumn("fecha_cotizacion", F.to_date(F.substring("fecha_cotizacion_raw", 1, 10), "dd/MM/yyyy"))
      .withColumn("fecha_anterior", F.to_date(F.substring("fecha_anterior_raw", 1, 10), "dd/MM/yyyy"))
      .withColumn("valor", F.trim("valor"))
      .withColumn("descripcion", F.trim("descripcion"))
      .withColumn("anio", F.year("fecha_cotizacion"))
      .withColumn("mes", F.month("fecha_cotizacion"))
-     .withColumn("fuente", F.lit("SMV"))
+     .withColumn("fuente", F.lit('BVL' if dataset == 'bvl/cotizaciones' else 'SMV'))
      .withColumn("fecha_ingesta", F.to_date(F.lit(when))))
+    if dataset == 'bvl/cotizaciones':
+        # Extensión aditiva únicamente para BVL. No se imputan monedas históricas.
+        currency = (F.when(F.col('Moneda') == 'S/', F.lit('PEN'))
+                    .when(F.col('Moneda') == 'US$', F.lit('USD')))
+        # Moneda se toma del JSON BVL ya verificado por generación/SHA/Quality.
+        df = df.withColumn('moneda', currency)
+        df = (df.withColumn('descripcion_derivada', F.lit(True))
+                .withColumn('fecha_registro_derivada', F.lit(True)))
     return df
 
 
@@ -222,7 +237,8 @@ def main():
         context = strict_document(context_raw)
         bronze_spec = context.get('bronze', {}) if type(context) is dict else {}
         silver_spec = context.get('silver', {}) if type(context) is dict else {}
-        cli_matches = (context.get('run_id') == args.run_id and
+        cli_matches = (context.get('dataset') == verified.get('dataset') and
+                       context.get('run_id') == args.run_id and
                        context.get('attempt_id') == args.attempt_id and
                        context.get('ingestion_date') == args.ingestion_date and
                        context.get('stage_uri', '').rstrip('/') == stage_root and
@@ -288,9 +304,22 @@ def main():
         old = spark.read.parquet(silver_snapshot if gcs_mode else current)
         if args.bronze:
             new = load_bronze(spark, args.bronze, args.ingestion_date,
-                              verified_documents=pinned_documents if gcs_mode else None)
+                              verified_documents=pinned_documents if gcs_mode else None,
+                              dataset=verified['dataset'] if gcs_mode else 'smv/cotizaciones')
         else:
             new = spark.read.parquet(args.incoming_parquet)
+        # Silver histórico NO se sobreescribe: sólo se amplía la vista de lectura
+        # para staging, con moneda desconocida (NULL) y flags derivados no imputados.
+        extras = {'moneda': ('string', None),
+                  'descripcion_derivada': ('boolean', False),
+                  'fecha_registro_derivada': ('boolean', False)}
+        for key, (dtype, default) in extras.items():
+            if key in new.columns and key not in old.columns:
+                old = old.withColumn(key, F.lit(default).cast(dtype))
+            if key in old.columns and key not in new.columns:
+                new = new.withColumn(key, F.lit(default).cast(dtype))
+        # Comparación estricta de tipos y columnas, conservando la posición histórica.
+        new = new.select(*old.columns)
         old_schema = {f.name: f.dataType.simpleString() for f in old.schema.fields}
         new_schema = {f.name: f.dataType.simpleString() for f in new.schema.fields}
         if old_schema != new_schema:
@@ -322,7 +351,7 @@ def main():
         modified_keys = common.filter(diff).select(*KEYS).distinct()
         modified_count = modified_keys.count()
         same_count = deduped - new_count - modified_count
-        report = {"run": run, "fecha_utc": datetime.now(timezone.utc).isoformat(),
+        report = {"run": run, "dataset": verified["dataset"] if gcs_mode else "smv/cotizaciones", "fecha_utc": datetime.now(timezone.utc).isoformat(),
                   "current": current, "fuente": args.bronze or args.incoming_parquet,
                   "filas_lote": raw_new_count, "filas_lote_unicas": deduped,
                   "repetidas_lote": raw_new_count - deduped,

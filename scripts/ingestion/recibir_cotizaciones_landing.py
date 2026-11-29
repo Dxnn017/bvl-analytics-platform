@@ -1,4 +1,4 @@
-"""Adaptador F8: prevalidacion SMV y recepcion landing, sin publicar Bronze.
+"""Adaptador F8: prevalidacion SMV/BVL y recepcion landing, sin publicar Bronze.
 
 Uso exclusivo por un backend autenticado y una cuenta de servicio limitada.
 La ruta bucket/prefijo/objeto debe suministrarla la orquestacion aprobada
@@ -36,6 +36,13 @@ def recibir_lote(payload, filename, *, storage_client, bucket_name, object_name,
         raise ValueError('La carga debe ser un archivo JSON')
     _ruta_controlada(bucket_name, object_name, allowed_prefix)
     resultado = validate_bytes(payload, filename=filename)
+    # BVL nunca debe escribirse bajo una ruta que implique procedencia SMV.
+    expected = 'landing/' + resultado['fuente'] + '/'
+    if resultado['fuente'] == 'bvl/cotizaciones' and (
+        not object_name.startswith(expected) or
+        not allowed_prefix.startswith(expected[:-1])
+    ):
+        raise ValueError('Landing BVL no coincide con la fuente real del contenido')
 
     blob = storage_client.bucket(bucket_name).blob(object_name)
     blob.upload_from_string(

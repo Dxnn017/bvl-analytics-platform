@@ -65,9 +65,11 @@ def serialize_result(run_id, attempt_id, audit_prefix, stage_uri, report):
                  "particion staged invalida")
     else:
         must(not report.get("stage"), "estado sin cambios/bloqueado no puede declarar stage")
+    dataset = report.get('dataset', 'smv/cotizaciones')
+    must(dataset in ('smv/cotizaciones', 'bvl/cotizaciones'), 'dataset no ratificable')
     payload = {
         "schema_version": SCHEMA,
-        "dataset": "smv/cotizaciones",
+        "dataset": dataset,
         "silver_product": "mercado_diario/cotizaciones",
         "run_id": run_id,
         "attempt_id": attempt_id,

@@ -17,7 +17,8 @@ SCHEMA = "BVL-F8-COTIZACIONES-WORKFLOWS-CANDIDATO-v1"
 BRONZE = "bvl26-bronze-7f3a9c"
 SILVER = "bvl26-silver-7f3a9c"
 CONTROL = "bvl26-control-7f3a9c"
-DATASET = "smv/cotizaciones"
+DATASET = "smv/cotizaciones"  # valor historico por defecto
+DATASETS = frozenset({"smv/cotizaciones", "bvl/cotizaciones"})
 PRODUCT = "mercado_diario/cotizaciones"
 PROJECT = "bvl-analytics-2026"
 REGION = "southamerica-west1"
@@ -66,7 +67,8 @@ def validate(context):
     require(run != "bvl-bronze-inicial-20261125-001", "run_id histórico prohibido")
     require(isinstance(attempt, str) and RUN_PATTERN.fullmatch(attempt) is not None,
             "attempt_id inválido")
-    require(c.get("dataset") == DATASET, "dataset fuera de alcance")
+    dataset = c.get("dataset")
+    require(isinstance(dataset, str) and dataset in DATASETS, "dataset fuera de alcance")
     day = c.get("ingestion_date")
     require(type(day) is str, "ingestion_date requerido")
     try:
@@ -78,12 +80,12 @@ def validate(context):
     require(isinstance(inputs, list) and 0 < len(inputs) <= 1000 and
             len(inputs) == len(set(x for x in inputs if isinstance(x, str))),
             "inventario Bronze inválido o duplicado")
-    prefix = f"smv/cotizaciones/run_id={run}/"
+    prefix = f"{dataset}/run_id={run}/"
     for uri in inputs:
         p = path_parts(uri, BRONZE)
         require(p.startswith(prefix) and p.endswith(".json") and not p.startswith("landing/"),
                 "entrada no oficial o fuera del lote")
-    expected_manifest = (f"gs://{CONTROL}/manifests/bronze/smv/cotizaciones/"
+    expected_manifest = (f"gs://{CONTROL}/manifests/bronze/{dataset}/"
                          f"run_id={run}/manifest.json")
     require(b.get("manifest_uri") == expected_manifest, "manifest Bronze fuera del run")
     generation(b.get("manifest_generation"), "Bronze manifest")
@@ -191,6 +193,7 @@ def plan(context):
             '--silver-manifest-sha256', s['manifest_sha256']])
     return {
         "schema_version": SCHEMA,
+        "dataset": c["dataset"],
         "estado": "CANDIDATO_NO_AUTORIZA_EJECUCION",
         "ready_for_cloud": False,
         "project": PROJECT,
@@ -198,7 +201,8 @@ def plan(context):
         "runtime": "2.2 LTS (validar versión exacta del release)",
         "service_account": SA,
         "entrypoint": "scripts/processing/cotizaciones_incremental_desde_bronze.py",
-        "py_files": ["scripts/processing/cotizaciones_gcs_f8_io.py",
+        "py_files": ["scripts/ingestion/prevalidar_cotizaciones_lote.py",
+                     "scripts/processing/cotizaciones_gcs_f8_io.py",
                      "scripts/processing/f8_cotizaciones_resultado_gcs.py",
                      "scripts/processing/f8_cotizaciones_preclaim_candidato.py",
                      "scripts/processing/f8_cotizaciones_workflows_contrato.py",

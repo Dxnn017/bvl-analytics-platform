@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prevalidación local de JSON SMV cotizaciones; NO ingesta, NO modifica GCP.
+"""Prevalidación local de JSON SMV/BVL cotizaciones; NO ingesta, NO modifica GCP.
 
 Salida JSON legible por UI/backend. La autorización, run_id oficial, manifiesto y
 la publicación corresponden al servicio de ingesta controlada, no a este script.
@@ -8,6 +8,8 @@ import argparse
 import hashlib
 import json
 from datetime import datetime
+from collections import Counter
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 EXPECTED = (
@@ -45,6 +47,72 @@ def _day(raw):
         raise InvalidBatch('FechaCotizacion invalida; esperado dd/MM/yyyy') from exc
 
 
+
+BVL_SOURCE_URL = 'https://documents.bvl.com.pe/pubdif/boldia/stockq.htm'
+BVL_MONEY = {'S/': 'PEN', 'US$': 'USD'}
+BVL_NUMERIC = ('Cierre_Anterior', 'Cierre_Actual', 'Apertura_Actual',
+               'Maxima_Actual', 'Minima_Actual', 'Promedio_Actual', 'Monto_Negociado')
+
+
+def _decimal(row, key, index):
+    value = row[key]
+    if isinstance(value, bool) or value is None or not isinstance(value, (int, float, str)):
+        raise InvalidBatch(f'Registro {index}: {key} no numerico')
+    try:
+        number = Decimal(str(value))
+    except InvalidOperation as exc:
+        raise InvalidBatch(f'Registro {index}: {key} no numerico') from exc
+    if not number.is_finite() or number < 0:
+        raise InvalidBatch(f'Registro {index}: {key} no finito/negativo')
+    return number
+
+
+def _bvl_metadata(document):
+    meta = document.get('MetadatosFuente')
+    if meta is None:
+        # Fail closed: un documento con moneda BVL pero sin origen acreditable
+        # no se debe etiquetar SMV por defecto.
+        if any(isinstance(row, dict) and 'Moneda' in row
+               for row in document.get('Resultado', [])):
+            raise InvalidBatch('Moneda presente sin MetadatosFuente BVL')
+        return None
+    if not isinstance(meta, dict) or meta.get('origen_real') != 'BVL':
+        raise InvalidBatch('MetadatosFuente desconocidos; prohibido atribuir a SMV')
+    if meta.get('fuente') != BVL_SOURCE_URL:
+        raise InvalidBatch('URL oficial BVL no coincide con la fuente ratificable')
+    sha = meta.get('sha256_html_original')
+    if not isinstance(sha, str) or len(sha) != 64 or any(c not in '0123456789abcdef' for c in sha):
+        raise InvalidBatch('SHA-256 HTML original invalido')
+    try:
+        boletin = datetime.strptime(meta['fecha_boletin'], '%Y-%m-%d').date().isoformat()
+    except (KeyError, ValueError, TypeError) as exc:
+        raise InvalidBatch('Fecha boletin BVL invalida') from exc
+    return boletin
+
+
+def _check_bvl_row(row, index, bulletin):
+    day = _day(row['FechaCotizacion'])
+    if day != bulletin:
+        raise InvalidBatch(f'Registro {index}: fecha cotizacion no coincide con boletin BVL')
+    try:
+        prev = datetime.strptime(row['FechaAnterior'][:10], '%d/%m/%Y').date().isoformat()
+    except (TypeError, AttributeError, ValueError) as exc:
+        raise InvalidBatch(f'Registro {index}: FechaAnterior invalida') from exc
+    if prev > day:
+        raise InvalidBatch(f'Registro {index}: FechaAnterior futura')
+    if row.get('Moneda') not in BVL_MONEY:
+        raise InvalidBatch(f'Registro {index}: Moneda no soportada')
+    if row.get('Descripcion') != f"Valor BVL {row['Valor']}":
+        raise InvalidBatch(f'Registro {index}: Descripcion derivada BVL no declarada')
+    if not isinstance(row.get('FechaRegistro'), str) or not row['FechaRegistro'].strip():
+        raise InvalidBatch(f'Registro {index}: FechaRegistro tecnica ausente')
+    numbers = {c: _decimal(row, c, index) for c in BVL_NUMERIC}
+    lo, hi = numbers['Minima_Actual'], numbers['Maxima_Actual']
+    if lo > hi or any(not lo <= numbers[c] <= hi for c in
+                     ('Apertura_Actual','Cierre_Actual','Promedio_Actual')):
+        raise InvalidBatch(f"Registro {index}: precio fuera de rango min/max: {row['Valor']}")
+    return BVL_MONEY[row['Moneda']]
+
 def validate_bytes(payload, filename='lote.json'):
     if not payload:
         raise InvalidBatch('Archivo vacio')
@@ -60,6 +128,8 @@ def validate_bytes(payload, filename='lote.json'):
     if not isinstance(doc, dict) or not isinstance(doc.get('Resultado'), list):
         raise InvalidBatch('La raiz JSON debe contener el arreglo Resultado')
     rows = doc['Resultado']
+    bvl_bulletin = _bvl_metadata(doc)
+    currencies = Counter()
     if not rows:
         raise InvalidBatch('Resultado vacio')
     seen = {}
@@ -75,6 +145,8 @@ def validate_bytes(payload, filename='lote.json'):
         val = row['Valor']
         if not isinstance(val, str) or not val.strip():
             raise InvalidBatch(f'Registro {index}: Valor vacio o invalido')
+        if bvl_bulletin is not None:
+            currencies[_check_bvl_row(row, index, bvl_bulletin)] += 1
         # Las claves deben coincidir con las de Silver: fecha_cotizacion + valor.
         key = (day, val.strip())
         # FechaRegistro y los demás campos son parte del contenido; no elegimos
@@ -91,18 +163,21 @@ def validate_bytes(payload, filename='lote.json'):
         else:
             seen[key] = canonical_row
         dates.append(day)
+    source = 'bvl/cotizaciones' if bvl_bulletin is not None else 'smv/cotizaciones'
     return {
         'estado': 'PREVALIDADO_NO_INGESTADO',
-        'fuente': 'smv/cotizaciones',
+        'fuente': source,
         'archivo': Path(filename).name,
         'sha256': sha,
-        'preflight_id': f'smv-cotizaciones-{sha[:16]}',
+        'preflight_id': f'{source.replace("/", "-")}-{sha[:16]}',
         'registros_recibidos': len(rows),
         'claves_unicas_en_lote': len(seen),
         'duplicados_identicos_en_lote': duplicate_exact,
         'fecha_min': min(dates),
         'fecha_max': max(dates),
         'clave_negocio': ['fecha_cotizacion', 'valor'],
+        'monedas_bvl': dict(currencies) if bvl_bulletin is not None else None,
+        'campos_derivados': ['Descripcion', 'FechaRegistro'] if bvl_bulletin is not None else [],
         'advertencia': 'No compara contra Silver publicado ni genera run_id oficial.',
     }
 

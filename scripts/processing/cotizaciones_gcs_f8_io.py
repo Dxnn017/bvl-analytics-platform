@@ -82,7 +82,7 @@ def read_pinned(client, uri, generation, expected_sha, allowed_bucket):
 def verify_context(client, *, run_id, bronze_inputs, bronze_manifest_uri,
                    bronze_manifest_generation, bronze_manifest_sha256,
                    silver_current, stage_root, return_payloads=False):
-    """Verifica exactamente 1 lote SMV cotizaciones, sin escrituras ni Spark.
+    """Verifica 1 lote SMV o BVL cotizaciones, sin escrituras ni Spark.
 
     NOTA: Falta un mecanismo independiente de autorizacion/firma Quality F8.
     Este preflight NO lo reemplaza ni autoriza el job.
@@ -91,9 +91,12 @@ def verify_context(client, *, run_id, bronze_inputs, bronze_manifest_uri,
     must(isinstance(bronze_inputs, list) and 0 < len(bronze_inputs) <= 1000,
          'Cantidad de objetos Bronze invalida')
     mb, mk = split_uri(bronze_manifest_uri)
-    must(mb == CONTROL and mk == f'manifests/bronze/smv/cotizaciones/run_id={run_id}/manifest.json',
-         'Ruta manifest Bronze inesperada')
-    prefix = f'smv/cotizaciones/run_id={run_id}/'
+    must(mb == CONTROL, 'Bucket manifest incorrecto')
+    matched = [d for d in ('smv/cotizaciones', 'bvl/cotizaciones')
+               if mk == f'manifests/bronze/{d}/run_id={run_id}/manifest.json']
+    must(len(matched) == 1, 'Ruta manifest Bronze inesperada')
+    dataset = matched[0]
+    prefix = f'{dataset}/run_id={run_id}/'
     for uri in bronze_inputs:
         b, name = split_uri(uri)
         must(b == BRONZE and name.startswith(prefix) and name.endswith('.json'),
@@ -114,7 +117,7 @@ def verify_context(client, *, run_id, bronze_inputs, bronze_manifest_uri,
                       bronze_manifest_sha256, CONTROL)
     manifest = strict_document(raw)
     must(isinstance(manifest, dict), 'Manifest no es objeto')
-    must(manifest.get('run_id') == run_id and manifest.get('dataset') == 'smv/cotizaciones',
+    must(manifest.get('run_id') == run_id and manifest.get('dataset') == dataset,
          'Identidad de manifest distinta')
     must(manifest.get('status') == 'BRONZE_COMPLETADO' and manifest.get('quality_approved') is True,
          'Bronze no esta cerrado y aprobado')
@@ -140,6 +143,14 @@ def verify_context(client, *, run_id, bronze_inputs, bronze_manifest_uri,
         # La lectura fijada revisa generacion+SHA del objeto oficial, no landing.
         obj_raw = read_pinned(client, uri, gen, sha, BRONZE)
         must(len(obj_raw) == size, 'Tamano Bronze distinto')
+        if dataset == 'bvl/cotizaciones':
+            # El JSON debe demostrar procedencia BVL y NO reetiquetarse SMV.
+            try:
+                from scripts.ingestion.prevalidar_cotizaciones_lote import validate_bytes
+            except ModuleNotFoundError:
+                from prevalidar_cotizaciones_lote import validate_bytes
+            check = validate_bytes(obj_raw, filename=uri.rsplit('/', 1)[-1])
+            must(check['fuente'] == dataset, 'JSON Bronze no acredita origen BVL')
         listed.append(uri)
         if return_payloads:
             must(obj_raw[:1] in (b'{', b'['), 'Bronze JSON invalido')
@@ -147,7 +158,7 @@ def verify_context(client, *, run_id, bronze_inputs, bronze_manifest_uri,
     must(set(listed) == set(bronze_inputs) and len(set(listed)) == len(listed),
          'Las entradas no coinciden con el manifest fijado')
     result = {'estado': 'ENTRADAS_GCS_VERIFICADAS_STAGING_NO_AUTORIZADO',
-            'run_id': run_id, 'dataset': 'smv/cotizaciones',
+            'run_id': run_id, 'dataset': dataset,
             'bronze_input_uris': list(bronze_inputs),
             'bronze_manifest_uri': bronze_manifest_uri,
             'bronze_manifest_generation': str(bronze_manifest_generation),
