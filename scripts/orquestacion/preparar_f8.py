@@ -150,26 +150,63 @@ def _pinned_json(client, uri: str):
     return doc, ref
 
 
-def verificar_publicacion_silver(client, *, run_id: str, plantilla: str) -> dict:
-    """Publicación Silver OFICIAL de Quality para el run: el recibo (uri de la plantilla) debe declarar este
-    run_id exacto, publicado True, una versión Silver, y esa versión debe ser la vigente en el registro.
-    Devuelve las referencias fijadas (generación + SHA). La sola existencia de un objeto no basta."""
+def _leer_fijado(client, uri: str):
+    """(raw, doc, {uri, generation, sha256}) leyendo los bytes FIJADOS a la generación observada; (None,)*3 si no existe."""
+    raw, _, ref = _leer_bytes(client, uri)
+    return (None, None, None) if raw is None else (raw, json.loads(raw), ref)
+
+
+def _firma_quality(client, uri_doc: str, uri_firma: str, raw: bytes, doc: dict, verificador) -> tuple[list, dict | None]:
+    """Acredita el control de Quality: firma presente y verificada (verificador(raw, firma, doc) is True)."""
+    if verificador is None:
+        return ["sin verificador de firma Quality configurado (VERIFICADOR_QUALITY)"], None
+    firma, _, sig_ref = _leer_bytes(client, uri_firma)
+    if firma is None:
+        return ["falta la firma de Quality"], None
+    try:
+        valido = verificador(raw, firma, doc) is True
+    except Exception as exc:  # noqa: BLE001 - un verificador que falla nunca aprueba
+        return [f"error del verificador Quality: {type(exc).__name__}"], sig_ref
+    return ([] if valido else ["firma de Quality inválida"]), sig_ref
+
+
+def _leer_bytes(client, uri: str):
+    bucket, name = uri[5:].split("/", 1)
+    blob = client.bucket(bucket).get_blob(name)
+    if blob is None:
+        return None, None, None
+    gen = blob.generation
+    raw = client.bucket(bucket).blob(name, generation=gen).download_as_bytes(if_generation_match=gen)
+    return raw, None, dict(uri=uri, generation=str(gen), sha256=hashlib.sha256(raw).hexdigest())
+
+
+def verificar_publicacion_silver(client, *, run_id: str, plantilla: str, verificador=None) -> dict:
+    """Publicación Silver OFICIAL de Quality para el run. Acredita el control, no solo la existencia:
+    - recibo (uri de la plantilla) con este run_id exacto, publicado True, emitido por Quality y una versión Silver;
+    - esa versión es la vigente en el registro Silver;
+    - firma `<recibo>.sig` verificada con el verificador de Quality (VERIFICADOR_QUALITY).
+    Devuelve las referencias fijadas (generación + SHA) del recibo, la firma y el registro."""
     if not plantilla:
         return dict(estado="SIN_CONFIGURAR", motivo="Falta la ruta del recibo de publicación Silver (a ratificar con Quality).")
-    doc, ref = _pinned_json(client, plantilla.replace("{run_id}", run_id))
+    uri = plantilla.replace("{run_id}", run_id)
+    raw, doc, ref = _leer_fijado(client, uri)
     if doc is None:
         return dict(estado="PENDIENTE", motivo="Sin recibo de publicación Silver para este run_id.")
     version = doc.get("silver_version") or doc.get("version_id")
     fallas = [m for ok, m in ((doc.get("run_id") == run_id, "run_id distinto"),
                               (doc.get("publicado") is True, "publicado no es true"),
+                              (bool(doc.get("emitida_por")), "sin emitida_por (Quality)"),
                               (isinstance(version, str) and version.startswith("v"), "sin versión Silver válida")) if not ok]
     reg, reg_ref = _ref(client, CONTROL, REGISTRO)
     vigente = (reg or {}).get("version_id") or (reg or {}).get("version")
     if not fallas and vigente != version:
         fallas.append("la versión publicada no es la vigente en el registro Silver")
+    fallas_firma, sig_ref = _firma_quality(client, uri, uri + ".sig", raw, doc, verificador)
+    fallas += fallas_firma
     if fallas:
-        return dict(estado="NO_VERIFICADO", motivo="; ".join(fallas), recibo=ref)
-    return dict(estado="VERIFICADO", run_id=run_id, silver_version=version, recibo=ref, registro=reg_ref)
+        return dict(estado="NO_VERIFICADO", motivo="; ".join(fallas), recibo=ref, firma=sig_ref)
+    return dict(estado="VERIFICADO", run_id=run_id, silver_version=version, recibo=ref, firma=sig_ref, registro=reg_ref,
+                emitida_por=doc.get("emitida_por"))
 
 
 GOLD_PLANTILLA = f"gs://{CONTROL}/audit/gold/run_id={{run_id}}/resultado_run.json"
@@ -231,14 +268,80 @@ def verificar_resultado_gold(client, *, run_id: str, attempt_id: str | None, eti
                 metrics=rep.get("metrics") or {})
 
 
-def verificar_autorizacion_ml(client, *, run_id: str, attempt_id: str) -> dict:
-    """ML requiere autorización SEPARADA de Quality para (run_id, intento ML): authorization.json + .sig.
-    Ruta candidata a ratificar: authorizations/ml/run_id=/attempt_id=/. La firma la verifica Quality."""
-    base = f"authorizations/ml/run_id={run_id}/attempt_id={attempt_id}/"
-    auth, sig = _existe(client, CONTROL, base + "authorization.json"), _existe(client, CONTROL, base + "authorization.sig")
-    if auth is None or sig is None:
+def verificar_autorizacion_ml(client, *, run_id: str, attempt_id: str, verificador=None,
+                              ahora: datetime | None = None) -> dict:
+    """ML requiere autorización SEPARADA de Quality para (run_id, intento ML). Acredita el control, no solo la
+    existencia de authorization.json/.sig:
+    - run_id y attempt_id exactos, etapa "ml", decision "AUTORIZADA", emitida_por, vigente (valida_hasta);
+    - enable_final_gold_write es false (el workflow nunca publica; la publicación final es otra autorización);
+    - `solicitud.sha256` = SHA de la solicitud create-only de este intento (que fija resultado Gold y paquete ML);
+    - firma authorization.sig verificada con el verificador de Quality (VERIFICADOR_QUALITY)."""
+    base = f"gs://{CONTROL}/authorizations/ml/run_id={run_id}/attempt_id={attempt_id}/"
+    raw, doc, ref = _leer_fijado(client, base + "authorization.json")
+    if doc is None:
         return dict(estado="PENDIENTE_AUTORIZACION_ML", run_id=run_id, attempt_id=attempt_id)
-    return dict(estado="AUTORIZADO_REFERENCIAS_FIJADAS", run_id=run_id, attempt_id=attempt_id, authorization=auth, signature=sig)
+    _, sol_ref = _ref(client, CONTROL, f"requests/recurrent/ml/run_id={run_id}/attempt_id={attempt_id}/request.json")
+    ahora = ahora or datetime.now(timezone.utc)
+    try:
+        vigente = datetime.fromisoformat(str(doc.get("valida_hasta")).replace("Z", "+00:00")) > ahora
+    except ValueError:
+        vigente = False
+    fallas = [m for ok, m in (
+        (doc.get("run_id") == run_id, "run_id distinto"),
+        (doc.get("attempt_id") == attempt_id, "attempt_id distinto"),
+        (doc.get("etapa") == "ml", "etapa no es ml"),
+        (doc.get("decision") == "AUTORIZADA", "decision no es AUTORIZADA"),
+        (bool(doc.get("emitida_por")), "sin emitida_por (Quality)"),
+        (vigente, "autorización vencida o sin valida_hasta"),
+        (doc.get("enable_final_gold_write") is False, "enable_final_gold_write debe ser false"),
+        (sol_ref is not None, "no existe la solicitud ML de este intento"),
+        (sol_ref is not None and (doc.get("solicitud") or {}).get("sha256") == sol_ref["sha256"],
+         "la autorización no corresponde a la solicitud (sha256)")) if not ok]
+    fallas_firma, sig_ref = _firma_quality(client, base + "authorization.json", base + "authorization.sig", raw, doc, verificador)
+    fallas += fallas_firma
+    if fallas:
+        return dict(estado="NO_AUTORIZADO", motivo="; ".join(fallas), run_id=run_id, attempt_id=attempt_id,
+                    authorization=ref, signature=sig_ref)
+    return dict(estado="AUTORIZADO_VERIFICADO", run_id=run_id, attempt_id=attempt_id, authorization=ref,
+                signature=sig_ref, solicitud=sol_ref, emitida_por=doc.get("emitida_por"))
+
+
+def solicitar_autorizacion_ml(client, *, run_id: str, attempt_id: str, gold: dict, paquete: dict | None,
+                              ahora: datetime | None = None) -> dict:
+    """Solicitud create-only para que Quality autorice ESTE intento ML (el resultado Gold no autoriza ML:
+    ml_requires_separate_authorization). Fija el resultado Gold verificado, sus versiones y el paquete ML.
+    La autorización debe citar el sha256 de esta solicitud (verificar_autorizacion_ml)."""
+    if gold.get("estado") != "VERIFICADO":
+        return dict(estado="GOLD_NO_VERIFICADO", run_id=run_id)
+    name = f"requests/recurrent/ml/run_id={run_id}/attempt_id={attempt_id}/request.json"
+    doc = dict(schema_version="BVL-F8-SOLICITUD-AUTORIZACION-ML-CANDIDATO-v1", run_id=run_id, attempt_id=attempt_id,
+               gold_resultado=gold.get("resultado"), gold_attempt_id=gold.get("attempt_id"),
+               versiones_gold=gold.get("versiones_gold"), paquete_ml=paquete,
+               enable_final_gold_write=False, solicitado_utc=(ahora or datetime.now(timezone.utc)).isoformat(),
+               solicitante="bvl-ingesta-e2e", nota="Solicitud; no autoriza. Quality emite authorization.json/.sig.")
+    raw = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    blob = client.bucket(CONTROL).blob(name)
+    try:
+        blob.upload_from_string(raw, content_type="application/json", if_generation_match=0)
+        return dict(estado="SOLICITADA", uri=f"gs://{CONTROL}/{name}", generation=str(blob.generation),
+                    sha256=hashlib.sha256(raw).hexdigest())
+    except Exception as exc:  # noqa: BLE001 - 412: ya solicitada (reanudación)
+        if getattr(exc, "code", None) != 412 and type(exc).__name__ != "PreconditionFailed":
+            raise
+        return dict(estado="YA_SOLICITADA", uri=f"gs://{CONTROL}/{name}")
+
+
+def ultimo_intento_ml(client, *, run_id: str) -> dict:
+    """Intento ML ya solicitado para el run (el de mayor generación): al reanudar se reutiliza, de modo que
+    la autorización que Quality emitió para él sigue valiendo y el batch Dataproc (mismo batchId) no se duplica."""
+    base = f"requests/recurrent/ml/run_id={run_id}/"
+    solicitudes = [b for b in client.list_blobs(CONTROL, prefix=base)
+                   if b.name.endswith("/request.json") and b.name[len(base):].startswith("attempt_id=")]
+    if not solicitudes:
+        return dict(estado="SIN_INTENTOS", run_id=run_id)
+    ultima = max(solicitudes, key=lambda b: int(b.generation))
+    att = ultima.name[len(base):].split("/", 1)[0].removeprefix("attempt_id=")
+    return dict(estado="SOLICITADO", run_id=run_id, attempt_id=att, intentos=len(solicitudes))
 
 
 def resultado_silver(client, *, run_id: str, attempt_id: str) -> dict:

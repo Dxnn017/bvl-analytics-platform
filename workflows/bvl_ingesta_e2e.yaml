@@ -4,6 +4,8 @@
 #   a) Eventarc object.finalized en bvl26-bronze-7f3a9c, objeto landing/(smv|bvl)/cotizaciones/*.json → lote nuevo.
 #   b) Eventarc object.finalized en bvl26-control-7f3a9c, objeto manifests/bronze/<fuente>/run_id=<run>/manifest.json
 #      → Quality acaba de aprobar el Bronze: REANUDA ese run desde Silver.
+#   b2) Eventarc en bvl26-control-7f3a9c, objeto authorizations/ml/run_id=<run>/attempt_id=<ml>/authorization.sig
+#      → Quality autorizó el ML: REANUDA (Bronze, Silver y Gold ya hechos se saltan; mismo intento ML).
 #   c) Ejecución manual con {run_id} → reanuda ese run desde donde quedó.
 # Al reanudar no se duplica nada: el Bronze no se vuelve a promover, un Silver con recibo se reutiliza
 # (SIN_CAMBIOS / BLOQUEADO / FALLO terminan sin reintentar) y un Gold con resultado final verificado no se
@@ -11,10 +13,11 @@
 #
 # Un mismo run_id; intentos separados por etapa: silver-bvl-<UTC>Z · gold-bvl-<UTC>Z · ml-bvl-<UTC>Z.
 # Gold se verifica desde su resultado final create-only (no desde la respuesta del workflow); ML exige
-# ml_execution_allowed + autorización ML separada y corre con --enable-final-gold-write false.
+# autorización ML separada de Quality (Gold publica ml_execution_allowed=false) y corre con --enable-final-gold-write false.
 #
 # Variables del workflow: ORQUESTADOR_URL, MAX_ESPERA_QUALITY (minutos, def. 120), GOLD_WORKFLOW
-#   (def. bvl-gold-incremental-f8), ML_MAIN_URI, ML_PY_FILES, ML_MODEL_URI, ML_MODEL_VERSION.
+#   (def. bvl-gold-incremental-f8), ML_MAIN_URI, ML_PY_FILES, ML_MODEL_VERSION, ML_MODEL_URI (vacía = entrenamiento
+#   inicial del modelo oficial), ML_SPLIT (def. 2024-12-31).
 # Variables del servicio de orquestación: SILVER_PUBLICACION_URI_TEMPLATE, GOLD_RESULT_URI_TEMPLATE,
 #   POLITICA_QUALITY_REF, VERIFICADOR_QUALITY, RELEASE_SILVER_REF.
 main:
@@ -54,6 +57,10 @@ main:
           - condition: ${bucket == control and text.match_regex(objeto, "^manifests/bronze/(smv|bvl)/cotizaciones/run_id=[A-Za-z0-9_-]+/manifest\\.json$")}
             assign:
               - run_id: ${text.replace_all(text.split(objeto, "/")[4], "run_id=", "")}
+            next: reanudar
+          - condition: ${bucket == control and text.match_regex(objeto, "^authorizations/ml/run_id=[A-Za-z0-9_-]+/attempt_id=[A-Za-z0-9_-]+/authorization\\.sig$")}
+            assign:
+              - run_id: ${text.replace_all(text.split(objeto, "/")[2], "run_id=", "")}
             next: reanudar
           - condition: ${bucket != bronze or not text.match_regex(objeto, "^landing/(smv|bvl)/cotizaciones/.+\\.json$")}
             return: {estado: "IGNORADO", motivo: "El objeto no es un lote del landing ni un manifest Bronze oficial"}
@@ -223,8 +230,34 @@ main:
         switch:
           - condition: ${gold.body.estado != "VERIFICADO"}
             return: {estado: "PENDIENTE_VALIDACION_GOLD", run_id: '${run_id}', motivo: '${default(map.get(gold.body, "motivo"), "")}', ml_executed: false}
-          - condition: ${map.get(gold.body, "ml_execution_allowed") != true}
-            return: {estado: "PUBLICADO", run_id: '${run_id}', gold: '${gold.body}', ml_executed: false, motivo: "Gold no habilita ML"}
+    # Gold publica ml_execution_allowed=false y ml_requires_separate_authorization=true: Gold NO autoriza ML.
+    # El ML corre solo con la autorización separada de Quality para (run_id, intento ML).
+    - ml_previo:
+        call: http.get
+        args:
+          url: ${orq + "/ultimo-intento-ml"}
+          auth: {type: OIDC}
+          query: {run_id: '${run_id}'}
+        result: ml_prev
+    - decidir_intento_ml:
+        switch:
+          - condition: ${ml_prev.body.estado == "SOLICITADO"}
+            assign:
+              - ml_attempt: ${ml_prev.body.attempt_id}
+    - solicitar_autorizacion_ml:
+        call: http.post
+        args:
+          url: ${orq + "/solicitar-autorizacion-ml"}
+          auth: {type: OIDC}
+          body: {run_id: '${run_id}', attempt_id: '${ml_attempt}'}
+        result: sol_ml
+    - revisar_solicitud_ml:
+        switch:
+          - condition: ${not (sol_ml.body.estado in ["SOLICITADA", "YA_SOLICITADA"])}
+            return: {estado: "PUBLICADO", run_id: '${run_id}', gold: '${gold.body}', ml_executed: false, ml: '${sol_ml.body}'}
+    - preparar_espera_ml:
+        assign:
+          - espera_ml: 0
     - verificar_autorizacion_ml:
         call: http.get
         args:
@@ -234,8 +267,25 @@ main:
         result: aut_ml
     - evaluar_autorizacion_ml:
         switch:
-          - condition: ${aut_ml.body.estado != "AUTORIZADO_REFERENCIAS_FIJADAS"}
-            return: {estado: "PUBLICADO", run_id: '${run_id}', gold: '${gold.body}', ml_executed: false, ml: '${aut_ml.body}'}
+          - condition: ${aut_ml.body.estado == "AUTORIZADO_VERIFICADO"}
+            next: modelo_ml
+          - condition: ${aut_ml.body.estado == "NO_AUTORIZADO"}
+            return: {estado: "PUBLICADO", run_id: '${run_id}', gold: '${gold.body}', ml_executed: false, ml: '${aut_ml.body}',
+                     motivo: "Autorización ML presente pero no acreditada por Quality"}
+          - condition: ${espera_ml < max_espera}
+            next: dormir_ml
+        next: fin_sin_autorizacion_ml
+    - dormir_ml:
+        call: sys.sleep
+        args: {seconds: 60}
+    - contar_ml:
+        assign:
+          - espera_ml: ${espera_ml + 1}
+        next: verificar_autorizacion_ml
+    - fin_sin_autorizacion_ml:
+        return: {estado: "PUBLICADO", run_id: '${run_id}', gold: '${gold.body}', ml_executed: false, ml: '${aut_ml.body}',
+                 ml_attempt: '${ml_attempt}', reanudable: true,
+                 detalle: "Se reanuda solo cuando Quality cree authorization.sig del intento ML (disparador b2) o con {run_id}."}
     - modelo_ml:
         call: ml_riesgo
         args: {proyecto: '${proyecto}', region: '${region}', run_id: '${run_id}', attempt_id: '${ml_attempt}', versiones: '${gold.body.versiones_gold}'}
@@ -262,24 +312,43 @@ ml_riesgo:
           - att_corto: ${if(len(att) > 16, text.substring(att, len(att) - 16, len(att)), att)}
           - batch_id: ${"ml-" + rid_corto + "-" + att_corto}
           - polls: 0
+          - split: ${default(sys.get_env("ML_SPLIT"), "2024-12-31")}
+          - modelo_uri: ${default(sys.get_env("ML_MODEL_URI"), "")}
+          - comunes: ["--env", "gcp", "--version", '${sys.get_env("ML_MODEL_VERSION")}', "--split", '${split}',
+                      "--gold", '${versiones.mercado_valor_diario}', '${versiones.actividad_sab_diaria}', '${versiones.empresa_trimestre}',
+                      "--run-id", '${run_id}', "--attempt-id", '${attempt_id}', "--enable-final-gold-write", "false"]
+          - args_ml: ${comunes}
+    # Con ML_MODEL_URI: puntúa con el modelo oficial. Sin ella (solo la primera vez): entrena el modelo oficial
+    # y lo guarda en gs://bvl26-gold-7f3a9c/ml/modelos/<version>/<run_id>_attempt_<attempt>/ (nunca sobrescribe).
+    - modo_modelo:
+        switch:
+          - condition: ${modelo_uri != ""}
+            assign:
+              - args_ml: ${list.concat(list.concat(list.concat(comunes, "--load-model"), "--model"), modelo_uri)}
     - lanzar:
-        call: http.post
-        args:
-          url: ${"https://dataproc.googleapis.com/v1/projects/" + proyecto + "/locations/" + region + "/batches"}
-          auth: {type: OAuth2}
-          query: {batchId: '${batch_id}'}
-          body:
-            runtimeConfig: {version: "2.2"}
-            environmentConfig:
-              executionConfig: {serviceAccount: "sa-bvl-ml@bvl-analytics-2026.iam.gserviceaccount.com"}
-            pysparkBatch:
-              mainPythonFileUri: ${sys.get_env("ML_MAIN_URI")}
-              pythonFileUris: ['${sys.get_env("ML_PY_FILES")}']
-              args: ["--env", "gcp", "--load-model", "--model", '${sys.get_env("ML_MODEL_URI")}',
-                     "--version", '${sys.get_env("ML_MODEL_VERSION")}',
-                     "--gold", '${versiones.mercado_valor_diario}', '${versiones.actividad_sab_diaria}', '${versiones.empresa_trimestre}',
-                     "--run-id", '${run_id}', "--attempt-id", '${attempt_id}',
-                     "--enable-final-gold-write", "false"]
+        try:
+          call: http.post
+          args:
+            url: ${"https://dataproc.googleapis.com/v1/projects/" + proyecto + "/locations/" + region + "/batches"}
+            auth: {type: OAuth2}
+            query: {batchId: '${batch_id}'}
+            body:
+              runtimeConfig: {version: "2.2"}
+              environmentConfig:
+                executionConfig: {serviceAccount: "sa-bvl-ml@bvl-analytics-2026.iam.gserviceaccount.com"}
+              pysparkBatch:
+                mainPythonFileUri: ${sys.get_env("ML_MAIN_URI")}
+                pythonFileUris: ['${sys.get_env("ML_PY_FILES")}']
+                args: ${args_ml}
+        except:
+          as: e
+          steps:
+            - batch_existente:
+                switch:
+                  - condition: ${map.get(e, "code") == 409}
+                    next: consultar
+            - relanzar_error:
+                raise: ${e}
     - consultar:
         call: http.get
         args:

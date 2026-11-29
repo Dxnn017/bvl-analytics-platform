@@ -317,15 +317,24 @@ def test_publicacion_silver_se_verifica_no_solo_su_existencia():
     assert P.verificar_publicacion_silver(gcs, run_id=run, plantilla=PLANT_SILVER)["estado"] == "PENDIENTE"
     nombre = f"events/approved/f8/silver_published/run_id={run}/publication.json"
     gcs.poner(CONTROL, f"version_registry/silver/{P.PRODUCTO}/current.json", {"version_id": "v02-silver"})
-    for doc, motivo in ((dict(run_id="otro-run-12345678", publicado=True, silver_version="v02-silver"), "run_id"),
-                        (dict(run_id=run, publicado="true", silver_version="v02-silver"), "publicado"),
-                        (dict(run_id=run, publicado=True, silver_version="v01-vieja"), "vigente")):
-        gcs.poner(CONTROL, nombre, doc)
-        r = P.verificar_publicacion_silver(gcs, run_id=run, plantilla=PLANT_SILVER)
+    bueno = dict(run_id=run, publicado=True, silver_version="v02-silver", emitida_por="sa-bvl-quality")
+    gcs.poner(CONTROL, nombre + ".sig", FIRMA_OK)
+    for cambio, motivo in ((dict(run_id="otro-run-12345678"), "run_id"), (dict(publicado="true"), "publicado"),
+                           (dict(silver_version="v01-vieja"), "vigente"), (dict(emitida_por=""), "emitida_por")):
+        gcs.poner(CONTROL, nombre, dict(bueno, **cambio))
+        r = P.verificar_publicacion_silver(gcs, run_id=run, plantilla=PLANT_SILVER, verificador=VERIFICADOR)
         assert r["estado"] == "NO_VERIFICADO" and motivo in r["motivo"]
-    gcs.poner(CONTROL, nombre, dict(run_id=run, publicado=True, silver_version="v02-silver"))
-    ok = P.verificar_publicacion_silver(gcs, run_id=run, plantilla=PLANT_SILVER)
-    assert ok["estado"] == "VERIFICADO" and ok["recibo"]["sha256"] and ok["registro"]["generation"]
+    gcs.poner(CONTROL, nombre, bueno)
+    # contenido correcto pero sin control Quality acreditado: no basta
+    assert "verificador" in P.verificar_publicacion_silver(gcs, run_id=run, plantilla=PLANT_SILVER)["motivo"]
+    gcs.poner(CONTROL, nombre + ".sig", b"firma-falsa")
+    r = P.verificar_publicacion_silver(gcs, run_id=run, plantilla=PLANT_SILVER, verificador=VERIFICADOR)
+    assert r["estado"] == "NO_VERIFICADO" and "inválida" in r["motivo"]
+    roto = lambda raw, firma, doc: 1 / 0       # noqa: E731 - un verificador que falla nunca aprueba
+    assert P.verificar_publicacion_silver(gcs, run_id=run, plantilla=PLANT_SILVER, verificador=roto)["estado"] == "NO_VERIFICADO"
+    gcs.poner(CONTROL, nombre + ".sig", FIRMA_OK)
+    ok = P.verificar_publicacion_silver(gcs, run_id=run, plantilla=PLANT_SILVER, verificador=VERIFICADOR)
+    assert ok["estado"] == "VERIFICADO" and ok["recibo"]["sha256"] and ok["firma"]["generation"] and ok["registro"]["generation"]
 
 
 GOLD = dict(run_id="smv-cotizaciones-20261201-abcdef1234-20261201T100000Z", attempt_id="gold-bvl-20261201T100000Z",
@@ -350,13 +359,47 @@ def test_resultado_gold_se_verifica_estrictamente_desde_el_archivo_final(cambio,
         assert r["estado"] == "NO_VERIFICADO" and motivo in r["motivo"]
 
 
-def test_ml_exige_autorizacion_separada():
+def _autorizar_ml(gcs, run, att, **cambio):
+    sol = gcs.json(CONTROL, f"requests/recurrent/ml/run_id={run}/attempt_id={att}/request.json")
+    raw = json.dumps(sol, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    doc = dict(run_id=run, attempt_id=att, etapa="ml", decision="AUTORIZADA", emitida_por="sa-bvl-quality",
+               valida_hasta=(AHORA + timedelta(hours=6)).isoformat(), enable_final_gold_write=False,
+               solicitud=dict(sha256=hashlib.sha256(raw).hexdigest()))
+    base = f"authorizations/ml/run_id={run}/attempt_id={att}/"
+    gcs.poner(CONTROL, base + "authorization.json", dict(doc, **cambio))
+    gcs.poner(CONTROL, base + "authorization.sig", FIRMA_OK)
+    return base
+
+
+GOLD_OK = dict(estado="VERIFICADO", attempt_id="gold-bvl-20261201T101500Z", ml_execution_allowed=False,
+               versiones_gold={"mercado_valor_diario": "v02"}, resultado={"uri": "gs://x/r.json", "generation": "1"})
+
+
+@pytest.mark.parametrize("cambio,motivo", [
+    (dict(run_id="otro"), "run_id"), (dict(attempt_id="ml-bvl-otro"), "attempt_id"), (dict(etapa="silver"), "etapa"),
+    (dict(decision="RECHAZADA"), "decision"), (dict(emitida_por=None), "emitida_por"),
+    (dict(valida_hasta=(AHORA - timedelta(minutes=1)).isoformat()), "vencida"),
+    (dict(enable_final_gold_write=True), "enable_final_gold_write"), (dict(solicitud={"sha256": "0" * 64}), "solicitud")])
+def test_autorizacion_ml_acredita_el_control_quality(cambio, motivo):
     gcs, run, att = GCS(), GOLD["run_id"], P.intento("ml", AHORA)
     assert P.verificar_autorizacion_ml(gcs, run_id=run, attempt_id=att)["estado"] == "PENDIENTE_AUTORIZACION_ML"
-    gcs.poner(CONTROL, f"authorizations/ml/run_id={run}/attempt_id={att}/authorization.json", {"ok": True})
-    assert P.verificar_autorizacion_ml(gcs, run_id=run, attempt_id=att)["estado"] == "PENDIENTE_AUTORIZACION_ML"   # falta la firma
-    gcs.poner(CONTROL, f"authorizations/ml/run_id={run}/attempt_id={att}/authorization.sig", b"firma")
-    assert P.verificar_autorizacion_ml(gcs, run_id=run, attempt_id=att)["estado"] == "AUTORIZADO_REFERENCIAS_FIJADAS"
+    P.solicitar_autorizacion_ml(gcs, run_id=run, attempt_id=att, gold=GOLD_OK, paquete=None, ahora=AHORA)
+    _autorizar_ml(gcs, run, att, **cambio)
+    r = P.verificar_autorizacion_ml(gcs, run_id=run, attempt_id=att, verificador=VERIFICADOR, ahora=AHORA)
+    assert r["estado"] == "NO_AUTORIZADO" and motivo in r["motivo"]
+
+
+def test_autorizacion_ml_exige_firma_verificada():
+    gcs, run, att = GCS(), GOLD["run_id"], P.intento("ml", AHORA)
+    P.solicitar_autorizacion_ml(gcs, run_id=run, attempt_id=att, gold=GOLD_OK, paquete=None, ahora=AHORA)
+    base = _autorizar_ml(gcs, run, att)
+    assert "verificador" in P.verificar_autorizacion_ml(gcs, run_id=run, attempt_id=att, ahora=AHORA)["motivo"]
+    gcs.poner(CONTROL, base + "authorization.sig", b"firma-falsa")
+    r = P.verificar_autorizacion_ml(gcs, run_id=run, attempt_id=att, verificador=VERIFICADOR, ahora=AHORA)
+    assert r["estado"] == "NO_AUTORIZADO" and "inválida" in r["motivo"]
+    gcs.poner(CONTROL, base + "authorization.sig", FIRMA_OK)
+    ok = P.verificar_autorizacion_ml(gcs, run_id=run, attempt_id=att, verificador=VERIFICADOR, ahora=AHORA)
+    assert ok["estado"] == "AUTORIZADO_VERIFICADO" and ok["signature"]["sha256"] and ok["solicitud"]["generation"]
 
 
 def test_resultado_silver_lee_el_recibo_oficial():
@@ -446,3 +489,26 @@ def test_paquete_ml_determinista(tmp_path):
     with zipfile.ZipFile(tmp_path / "a" / "bvl_ml.zip") as z:
         assert sorted(z.namelist()) == sorted(MODULOS)
     assert "from scripts.processing.riesgo import main" in (tmp_path / "a" / "riesgo_main.py").read_text(encoding="utf-8")
+
+
+def test_solicitud_ml_create_only_y_reanudacion_reutiliza_intento():
+    """Gold verificado no autoriza ML: se deja solicitud create-only; al reanudar se reutiliza el mismo intento."""
+    gcs, run = GCS(), "bvl-cotizaciones-20261201t100000z-abc123"
+    gold = dict(estado="VERIFICADO", attempt_id="gold-bvl-20261201T101500Z", ml_execution_allowed=False,
+                versiones_gold={"mercado_valor_diario": "v02"}, resultado={"uri": "gs://x/r.json", "generation": "1"})
+    assert P.solicitar_autorizacion_ml(gcs, run_id=run, attempt_id="ml-a", gold=dict(estado="PENDIENTE"),
+                                       paquete=None)["estado"] == "GOLD_NO_VERIFICADO"
+    assert P.ultimo_intento_ml(gcs, run_id=run)["estado"] == "SIN_INTENTOS"
+    r = P.solicitar_autorizacion_ml(gcs, run_id=run, attempt_id="ml-bvl-20261201T102000Z", gold=gold,
+                                    paquete={"bvl_ml.zip": "5474"}, ahora=AHORA)
+    assert r["estado"] == "SOLICITADA"
+    doc = gcs.json(CONTROL, f"requests/recurrent/ml/run_id={run}/attempt_id=ml-bvl-20261201T102000Z/request.json")
+    assert doc["enable_final_gold_write"] is False and doc["gold_attempt_id"] == gold["attempt_id"]
+    assert P.solicitar_autorizacion_ml(gcs, run_id=run, attempt_id="ml-bvl-20261201T102000Z", gold=gold,
+                                       paquete=None)["estado"] == "YA_SOLICITADA"
+    previo = P.ultimo_intento_ml(gcs, run_id=run)
+    assert previo == dict(estado="SOLICITADO", run_id=run, attempt_id="ml-bvl-20261201T102000Z", intentos=1)
+    assert P.verificar_autorizacion_ml(gcs, run_id=run, attempt_id=previo["attempt_id"])["estado"] == "PENDIENTE_AUTORIZACION_ML"
+    _autorizar_ml(gcs, run, previo["attempt_id"])
+    assert P.verificar_autorizacion_ml(gcs, run_id=run, attempt_id=previo["attempt_id"], verificador=VERIFICADOR,
+                                       ahora=AHORA)["estado"] == "AUTORIZADO_VERIFICADO"

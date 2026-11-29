@@ -48,7 +48,7 @@ Web ◀── seguimiento: índice + recibos Silver/Gold + registro ML ── re
 | `quality_approved=true` solo porque la política diga «APROBADA» | Exige la política y su firma fijadas, verificadas por el verificador de Quality (KMS); vinculada a `emitida_por`, `version` y vigencia al recibir el lote. Sin verificador configurado, nada se aprueba |
 | Índice con `attempt_id: null` | Índice solo de identidad (sin intentos ni estado); los estados salen del manifest oficial y de los recibos |
 | Gold se lanzaba si existía un objeto | `/verificar-publicacion-silver`: recibo con el `run_id` exacto, `publicado is True`, versión Silver = vigente en el registro, fijado por generación + SHA |
-| ML con controles débiles | Gold se verifica desde su `resultado_run.json` final (no desde la respuesta del workflow): PUBLISHED, run/attempt exactos, cuatro booleanos `is True`, versión = etiqueta; ML además exige `ml_execution_allowed` y autorización ML separada; `--enable-final-gold-write false` fijo |
+| ML con controles débiles | Gold se verifica desde su `resultado_run.json` final (no desde la respuesta del workflow): PUBLISHED, run/attempt exactos, cuatro booleanos `is True`, versión = etiqueta; ML además exige autorización ML separada de Quality (solicitud create-only, espera reanudable; `ml_execution_allowed` de Gold es false y no es la puerta); `--enable-final-gold-write false` fijo |
 | Intentos | Un `run_id`; intentos `silver-bvl-…`, `gold-bvl-…`, `ml-bvl-…` |
 | Seguimiento web | `is True` estricto, `run_id` exacto, `status == PUBLISHED` y conciliación |
 | Prueba BVL | Lote BVL representativo (MetadatosFuente, moneda S/ y US$, campos derivados) validado con `cotizaciones_gcs_f8_io.verify_context` |
@@ -72,7 +72,9 @@ Gold: `GOLD_WORKFLOW=bvl-gold-incremental-f8` y `GOLD_RESULT_URI_TEMPLATE=gs://b
    ruta Bronze `…/cotizaciones_<origen>_<YYYYMMDD>.json`.
 4. **Quality — autenticidad del recibo de publicación Silver** (`SILVER_PUBLICACION_URI_TEMPLATE`, con `{run_id}`):
    quién lo escribe, con qué cuenta y si va firmado. El orquestador ya exige `run_id` exacto, `publicado: true`
-   y versión = la vigente en el registro, fijado por generación + SHA.
+   y versión = la vigente en el registro, fijado por generación + SHA; además `emitida_por` y la firma
+   `<recibo>.sig` verificada con `VERIFICADOR_QUALITY` (sin verificador no se acredita la publicación).
+   La autorización ML exige lo mismo y su contenido (ver `docs/ml/ENTREGA_F8_ML.md` §3).
 5. **Piero — contrato de `GOLD_WORKFLOW`**: recibe `{run_id, attempt_id, silver_recibo}` y deja
    `resultado_run.json` (esquema de `demo_incremental`) en `GOLD_RESULT_URI_TEMPLATE`.
 

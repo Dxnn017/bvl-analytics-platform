@@ -8,9 +8,15 @@ App web no lo invoca ni comparte su identidad. Endpoints:
     POST /solicitar-autorizacion {run_id, attempt_id}                      → solicitud para el proceso recurrente de Quality
     POST /preparar-f8        {run_id, attempt_id}                          → argumento de bvl-incremental-f8
     GET  /resultado-silver   ?run_id=&attempt_id=                          → recibo oficial Silver
+    GET  /estado-bronze · /ultimo-intento-silver · /verificar-gold · /ultimo-intento-ml  (reanudación)
+    POST /solicitar-autorizacion-ml {run_id, attempt_id}                   → solicitud ML (Gold re-verificado)
+    GET  /verificar-autorizacion-ml ?run_id=&attempt_id=                   → authorization.json/.sig de Quality
 Configuración por entorno (nunca desde la App):
     POLITICA_QUALITY_REF     JSON {"uri","generation","sha256"} de la política recurrente aprobada por Quality
     RELEASE_SILVER_REF       JSON {"commit","manifest_uri"} del release Silver ratificado
+    VERIFICADOR_QUALITY      "paquete.modulo:funcion" que verifica la firma de la política (Quality)
+    SILVER_PUBLICACION_URI_TEMPLATE, GOLD_RESULT_URI_TEMPLATE  rutas de los recibos oficiales con {run_id}
+    ML_PAQUETE_REF           JSON {"commit","zip_sha256","main_sha256","manifiesto_uri"} del paquete ML
 """
 from __future__ import annotations
 
@@ -87,7 +93,8 @@ def emitir(i: Intento):
 
 @app.get("/verificar-publicacion-silver")
 def publicacion_silver(run_id: str):
-    return P.verificar_publicacion_silver(storage(), run_id=run_id, plantilla=os.getenv("SILVER_PUBLICACION_URI_TEMPLATE", ""))
+    return P.verificar_publicacion_silver(storage(), run_id=run_id, plantilla=os.getenv("SILVER_PUBLICACION_URI_TEMPLATE", ""),
+                                          verificador=verificador_quality())
 
 
 def etiquetas_gold():
@@ -113,9 +120,22 @@ def verificar_gold(run_id: str, attempt_id: str | None = None):
                                       plantilla=os.getenv("GOLD_RESULT_URI_TEMPLATE", P.GOLD_PLANTILLA))
 
 
+@app.get("/ultimo-intento-ml")
+def ultimo_intento_ml(run_id: str):
+    return P.ultimo_intento_ml(storage(), run_id=run_id)
+
+
+@app.post("/solicitar-autorizacion-ml")
+def solicitar_ml(i: Intento):
+    """Re-verifica Gold aquí (no confía en lo que mande el workflow) y deja la solicitud ML create-only."""
+    gold = verificar_gold(i.run_id)
+    return P.solicitar_autorizacion_ml(storage(), run_id=i.run_id, attempt_id=i.attempt_id, gold=gold,
+                                       paquete=_ref_env("ML_PAQUETE_REF"))
+
+
 @app.get("/verificar-autorizacion-ml")
 def autorizacion_ml(run_id: str, attempt_id: str):
-    return P.verificar_autorizacion_ml(storage(), run_id=run_id, attempt_id=attempt_id)
+    return P.verificar_autorizacion_ml(storage(), run_id=run_id, attempt_id=attempt_id, verificador=verificador_quality())
 
 
 def verificador_quality():

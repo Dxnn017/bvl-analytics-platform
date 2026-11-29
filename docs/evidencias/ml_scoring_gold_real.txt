@@ -1,0 +1,4 @@
+ml_predicciones_riesgo 23921
+ml_corridas_registro 1
+[('prueba-scoring-f8', 'ml-bvl-prueba', 'PROCESADO', 'rf-bvl-gold-v3', 23921, 0.6275894538606404)]
+[('ALTO', 9066), ('BAJO', 8382), ('MEDIO', 6473)]

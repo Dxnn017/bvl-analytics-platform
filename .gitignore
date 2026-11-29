@@ -40,3 +40,4 @@ outputs/*.sqlite
 .pytest_cache/
 spark-warehouse/
 artifacts/
+outputs/entrega_f8_ml/

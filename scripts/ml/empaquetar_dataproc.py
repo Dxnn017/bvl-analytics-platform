@@ -42,6 +42,11 @@ def _sha(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
+def _bytes(modulo: str) -> bytes:
+    """Fin de línea LF: el SHA del paquete no depende de core.autocrlf (Windows) ni del sistema."""
+    return (RAIZ / modulo).read_bytes().replace(b"\r\n", b"\n")
+
+
 def _commit() -> str | None:
     try:
         return subprocess.run(["git", "rev-parse", "HEAD"], cwd=RAIZ, capture_output=True, text=True, check=True).stdout.strip()
@@ -61,14 +66,14 @@ def empaquetar(destino: Path | None = None) -> dict:
             info = zipfile.ZipInfo(m, date_time=FECHA_FIJA)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o644 << 16
-            z.writestr(info, (RAIZ / m).read_bytes())
+            z.writestr(info, _bytes(m))
     main_path.write_text(ENTRYPOINT, encoding="utf-8", newline="\n")
     commit = _commit()
     base = f"{DESTINO_GCS}/commit={commit or 'SIN_COMMIT'}"
     man = dict(schema_version="BVL-ML-RELEASE-v1", commit=commit, creado_utc=datetime.now(timezone.utc).isoformat(),
                runtime="Dataproc Serverless 2.2", service_account="sa-bvl-ml@bvl-analytics-2026.iam.gserviceaccount.com",
                archivos={p.name: dict(sha256=_sha(p), bytes=p.stat().st_size) for p in (zip_path, main_path)},
-               modulos={m: hashlib.sha256((RAIZ / m).read_bytes()).hexdigest() for m in MODULOS},
+               modulos={m: hashlib.sha256(_bytes(m)).hexdigest() for m in MODULOS},
                gcs=dict(main_python_file_uri=f"{base}/riesgo_main.py", python_file_uris=[f"{base}/bvl_ml.zip"]),
                dependencias_runtime=["pyspark 3.5 (runtime 2.2)", "spark-bigquery connector (incluido en 2.2)",
                                      "google-cloud-bigquery (verificar en la imagen; si falta, imagen propia)"])

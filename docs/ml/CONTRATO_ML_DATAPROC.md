@@ -61,7 +61,7 @@ el destino se calcula como `gs://bvl26-gold-7f3a9c/ml/modelos/<version>/<run_id>
 - **Aún no hay modelo oficial en GCS.** El modelo entrenado y evaluado sobre Gold real existe solo en local
   (`outputs/tmp/ml_gold_real/`, run `local-20261129T111822Z`). El entrenamiento oficial debe correr en Dataproc con
   `sa-bvl-ml` (una vez, autorizado) y quedará en `gs://bvl26-gold-7f3a9c/ml/modelos/rf-bvl-gold-v3/<run_id>_attempt_<attempt>/`.
-- Paquete actual: `bvl_ml.zip` SHA-256 `5474579181950ae6064418f9613a83ce4243219735e51e6a8716f17abe08241c`,
+- Paquete actual: `bvl_ml.zip` SHA-256 `331c7b7d74a13479e7d48b5990ef8cb036b77ecb79fe808f070c3df8c66a1045`,
   `riesgo_main.py` SHA-256 `1c8470a81753753bf67598a0541556564f7dea59ede6573a2812c1ae2279eafc` (determinista:
   `python -m scripts.ml.empaquetar_dataproc` lo reproduce; la ruta GCS lleva el commit).
 
@@ -69,7 +69,7 @@ el destino se calcula como `gs://bvl26-gold-7f3a9c/ml/modelos/<version>/<run_id>
 
 - ML se lanza SOLO después de verificar el resultado final de Gold (PUBLISHED, `quality_verified`,
   `bigquery_committed`, `reconciliation_verified`, `visible_as_production` en `true`, versión = etiqueta) y con
-  `ml_execution_allowed` + autorización ML separada (`authorizations/ml/run_id=/attempt_id=/`).
+  la autorización ML separada de Quality (`authorizations/ml/run_id=/attempt_id=/`); Gold publica `ml_execution_allowed=false`, que no es la puerta. Detalle: `docs/ml/ENTREGA_F8_ML.md`.
 - Mismo `run_id`; intento propio `ml-bvl-<UTC>Z`. `--enable-final-gold-write false` hasta autorización independiente.
 - No reprocesa histórico: `--load-model` con el modelo oficial puntúa el Gold vigente.
 

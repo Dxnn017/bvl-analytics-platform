@@ -1,0 +1,101 @@
+{
+  "schema_version": "BVL-F8-CONTRATO-GOLD-ML-v1",
+  "estado": "PROPUESTO_POR_ML_PENDIENTE_RATIFICACION_GOLD_Y_QUALITY",
+  "responsable_ml": "Matthew",
+  "contrato_padre_gold": "docs/bigquery/integracion_workflows_f8/workflows_gold/contrato_workflow_gold_v2.json (rama analytics-piero-fase8-integracion)",
+  "project": "bvl-analytics-2026",
+  "region": "southamerica-west1",
+  "precondicion_gold": {
+    "resultado_final_uri_template": "gs://bvl26-control-7f3a9c/audit/gold/run_id={run_id}/resultado_run.json",
+    "lectura": "pinned por generation + sha256; caller_supplied_status_trusted=false",
+    "status": "PUBLISHED",
+    "booleanos_is_true": [
+      "quality_verified",
+      "bigquery_committed",
+      "reconciliation_verified",
+      "visible_as_production"
+    ],
+    "run_id": "exacto",
+    "applied_gold_version_igual_a_label": "version_gold de mercado_valor_diario, actividad_sab_diaria y empresa_trimestre",
+    "ml_execution_allowed": "Gold lo publica en false: NO es la puerta del ML",
+    "ml_requires_separate_authorization": true
+  },
+  "autorizacion_ml": {
+    "solicitud": "gs://bvl26-control-7f3a9c/requests/recurrent/ml/run_id={run_id}/attempt_id={ml_attempt_id}/request.json (create-only, la escribe el orquestador)",
+    "autorizacion": "gs://bvl26-control-7f3a9c/authorizations/ml/run_id={run_id}/attempt_id={ml_attempt_id}/authorization.json + authorization.sig (los escribe y firma Quality)",
+    "reanudacion": "la creación de authorization.sig dispara la reanudación del mismo run; el intento ML se reutiliza",
+    "contenido_exigido": {
+      "run_id": "exacto",
+      "attempt_id": "exacto (intento ML)",
+      "etapa": "ml",
+      "decision": "AUTORIZADA",
+      "emitida_por": "identidad de Quality",
+      "valida_hasta": "ISO-8601 futuro",
+      "enable_final_gold_write": false,
+      "solicitud.sha256": "SHA-256 de request.json de este intento",
+      "firma": "authorization.sig verificada con VERIFICADOR_QUALITY (funcion(raw, firma, doc) is True); sin verificador NO se autoriza"
+    },
+    "resultado": "AUTORIZADO_VERIFICADO | NO_AUTORIZADO (motivo) | PENDIENTE_AUTORIZACION_ML"
+  },
+  "identificadores": {
+    "run_id": "el mismo del lote (hasta 91 caracteres; letras, dígitos, '-', '_')",
+    "ml_attempt_id": "ml-bvl-<YYYYMMDDTHHMMSS>Z",
+    "dataproc_batch_id": "ml-<últimos 42 del run_id>-<últimos 16 del attempt>, minúsculas, '_'->'-', <= 63"
+  },
+  "procesador": {
+    "runtime": "Dataproc Serverless 2.2 (PySpark 3.5, conector Spark-BigQuery)",
+    "service_account": "sa-bvl-ml@bvl-analytics-2026.iam.gserviceaccount.com",
+    "main_python_file_uri": "gs://bvl26-gold-7f3a9c/ml/codigo/commit={commit}/riesgo_main.py",
+    "python_file_uris": [
+      "gs://bvl26-gold-7f3a9c/ml/codigo/commit={commit}/bvl_ml.zip"
+    ],
+    "manifiesto": "gs://bvl26-gold-7f3a9c/ml/codigo/commit={commit}/MANIFIESTO_RELEASE_ML.json",
+    "modelo": "RandomForestClassifier Spark MLlib (24 árboles, profundidad 5, imputación por mediana)",
+    "objetivo": "clase del mayor |retorno diario| en los 5 días siguientes: BAJO <1 %, MEDIO 1-2,5 %, ALTO >=2,5 %",
+    "split_temporal": "2024-12-31"
+  },
+  "entrada": {
+    "tablas_gold": [
+      "gold_analytics.mercado_valor_diario",
+      "gold_analytics.actividad_sab_diaria",
+      "gold_analytics.empresa_trimestre"
+    ],
+    "control_version": "--gold <v_mercado> <v_sab> <v_empresa>; el job compara con la etiqueta version_gold y se detiene si difieren, antes de leer datos"
+  },
+  "modos": {
+    "entrenamiento_inicial_unico": "sin --load-model; guarda el modelo en gs://bvl26-gold-7f3a9c/ml/modelos/<version>/<run_id>_attempt_<attempt>/ (falla si existe)",
+    "incremental": "--load-model --model <uri del modelo oficial>; puntúa el Gold vigente sin reentrenar"
+  },
+  "salidas": {
+    "bigquery_staging_siempre": {
+      "predicciones": "ml_analytics_staging.ml_pred_{run_id}_a{ml_attempt_id} (errorifexists)",
+      "registro": "ml_analytics_staging.ml_corridas_{run_id}_a{ml_attempt_id} (WRITE_EMPTY, estado PROCESADO)",
+      "expiracion": "7 días por política del dataset; el job no borra"
+    },
+    "bigquery_final_solo_con_enable_final_gold_write_true": {
+      "transaccion": "BEGIN; INSERT gold_analytics.ml_corridas_registro (estado PUBLICADO); MERGE gold_analytics.ml_predicciones_riesgo ON (nemonico, fecha_corte, horizonte_dias, modelo_version); COMMIT",
+      "columnas_registro_requeridas": [
+        "attempt_id",
+        "metricas_json",
+        "modelo_uri"
+      ],
+      "columnas_verificadas_en_bigquery": "2026-11-29: presentes en gold_analytics.ml_corridas_registro"
+    },
+    "gcs": {
+      "modelo": "gs://bvl26-gold-7f3a9c/ml/modelos/<version>/<run_id>_attempt_<attempt>/ (solo entrenamiento, create-only)",
+      "codigo": "gs://bvl26-gold-7f3a9c/ml/codigo/commit={commit}/"
+    }
+  },
+  "reglas": [
+    "El workflow lanza siempre con --enable-final-gold-write false.",
+    "La publicación final ML es otra ejecución con intento propio y autorización de Quality que lo indique expresamente.",
+    "La App y el backend solo leen; nunca escriben en Gold ni autorizan.",
+    "Sin reprocesar histórico: el modo incremental no reentrena."
+  ],
+  "precondicion_silver_publicado": {
+    "recibo": "SILVER_PUBLICACION_URI_TEMPLATE con {run_id}",
+    "contenido": "run_id exacto, publicado true, emitida_por, silver_version = vigente en version_registry",
+    "firma": "<recibo>.sig verificada con VERIFICADOR_QUALITY",
+    "lectura": "fijada por generación + sha256"
+  }
+}

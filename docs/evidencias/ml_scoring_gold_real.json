@@ -1,0 +1,118 @@
+{
+  "seed": 42,
+  "corte": "2024-12-31",
+  "clase_baseline": 0.0,
+  "modelo": {
+    "matriz": [
+      [
+        4882,
+        2084,
+        1115
+      ],
+      [
+        656,
+        2600,
+        1795
+      ],
+      [
+        377,
+        1459,
+        3999
+      ]
+    ],
+    "soporte_alto": 5835,
+    "precision_alto": 0.5788102475032566,
+    "recall_alto": 0.6853470437017994,
+    "f1_alto": 0.6275894538606404
+  },
+  "baseline": {
+    "matriz": [
+      [
+        8081,
+        0,
+        0
+      ],
+      [
+        5051,
+        0,
+        0
+      ],
+      [
+        5835,
+        0,
+        0
+      ]
+    ],
+    "soporte_alto": 5835,
+    "precision_alto": 0,
+    "recall_alto": 0.0,
+    "f1_alto": 0.0
+  },
+  "run_id": "prueba-scoring-f8",
+  "attempt_id": "ml-bvl-prueba",
+  "modelo_uri": "outputs\\tmp\\ml_gold_real\\modelos\\rf-bvl-gold-v3\\local-20261129T111822Z_attempt_1",
+  "features": [
+    "retorno_diario_pct",
+    "rango_intradia_pct",
+    "dias_desde_cierre_anterior",
+    "frecuencia_cotizacion_20d",
+    "volatilidad_20d_pct",
+    "monto_negociado",
+    "tipo_cambio_venta",
+    "embig_peru"
+  ],
+  "features_excluidas": [
+    "hhi_mercado_fecha",
+    "roa_aproximado_pct",
+    "roe_aproximado_pct",
+    "endeudamiento_pct",
+    "margen_neto_pct",
+    "autonomia_financiera_pct"
+  ],
+  "importancias": [
+    {
+      "feature": "volatilidad_20d_pct",
+      "importancia": 0.7924695297527362
+    },
+    {
+      "feature": "rango_intradia_pct",
+      "importancia": 0.07228259033982652
+    },
+    {
+      "feature": "retorno_diario_pct",
+      "importancia": 0.05545577839802696
+    },
+    {
+      "feature": "monto_negociado",
+      "importancia": 0.040800593052362555
+    },
+    {
+      "feature": "frecuencia_cotizacion_20d",
+      "importancia": 0.023985426768733137
+    },
+    {
+      "feature": "tipo_cambio_venta",
+      "importancia": 0.006825639297762081
+    },
+    {
+      "feature": "embig_peru",
+      "importancia": 0.004413285290824571
+    },
+    {
+      "feature": "dias_desde_cierre_anterior",
+      "importancia": 0.003767157099728063
+    }
+  ],
+  "filas_entrenamiento": 46533,
+  "horizonte_dias": 5,
+  "umbrales": {
+    "medio": 1.0,
+    "alto": 2.5
+  },
+  "algoritmo": {
+    "nombre": "RandomForestClassifier",
+    "num_trees": 24,
+    "max_depth": 5,
+    "imputacion": "mediana"
+  }
+}

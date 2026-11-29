@@ -127,8 +127,6 @@ def run(spark, args):
     presentes = train.select([F.count(c).alias(c) for c in FEATURES]).first().asDict()
     activas = [c for c in FEATURES if presentes[c] > 0]
     excluidas = [c for c in FEATURES if presentes[c] == 0]
-    if args.load_model:
-        activas = FEATURES     # el modelo guardado define sus propias columnas
     imputed = [f"{c}_imputado" for c in activas]
     pipeline = Pipeline(stages=[Imputer(inputCols=activas, outputCols=imputed, strategy="median"),
         VectorAssembler(inputCols=imputed, outputCol="features"),
@@ -137,6 +135,7 @@ def run(spark, args):
         from pyspark.ml import PipelineModel
         from pyspark.ml.util import JavaMLReader
         model = JavaMLReader(PipelineModel).load(args.model)
+        activas = list(model.stages[0].getInputCols())     # las columnas las define el modelo guardado
     else:
         model = pipeline.fit(train.orderBy("fecha", "nemonico").coalesce(1))
         model.write().save(args.model)      # sin .overwrite(): falla si la ruta ya existe
@@ -155,7 +154,7 @@ def run(spark, args):
     n_train = train.count()
     report = dict(seed=args.seed, corte=args.split, clase_baseline=majority, modelo=model_metrics, baseline=baseline,
                   run_id=args.run_id, attempt_id=args.attempt_id, modelo_uri=args.model,
-                  features=activas, features_excluidas=[] if args.load_model else excluidas,
+                  features=activas, features_excluidas=[c for c in FEATURES if c not in activas] if args.load_model else excluidas,
                   importancias=importancias, filas_entrenamiento=n_train, horizonte_dias=HORIZON,
                   umbrales=dict(medio=UMBRAL_MEDIO, alto=UMBRAL_ALTO),
                   algoritmo=dict(nombre="RandomForestClassifier", num_trees=24, max_depth=5, imputacion="mediana"))
