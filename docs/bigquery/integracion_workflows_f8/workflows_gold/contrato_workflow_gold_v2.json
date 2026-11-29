@@ -37,5 +37,14 @@
     "FINAL_RESULT"
   ],
   "status": "CANDIDATE_NOT_AUTHORIZED",
-  "workflow": "bvl-gold-incremental-f8"
+  "workflow": "bvl-gold-incremental-f8",
+  "executor_integration": {
+    "module": "entrada_workflow_t22",
+    "entrypoint": "ejecutar_workflow",
+    "supervised_bigquery_entrypoint": "ejecutar_bigquery_local",
+    "local_integration": true,
+    "remote_invocation_configured": false,
+    "production_authorized": false,
+    "automatic_retries": 0
+  }
 }
