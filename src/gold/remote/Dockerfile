@@ -11,6 +11,12 @@ COPY src/ /app/src/
 
 RUN pip install --no-cache-dir -r /app/src/gold/remote/requirements.lock
 
+COPY docs/bigquery/integracion_workflows_f8/sql_multiproducto/merge_mercado_t22_preservacion_bloqueado.sql /app/docs/bigquery/integracion_workflows_f8/sql_multiproducto/merge_mercado_t22_preservacion_bloqueado.sql
+
+ARG BVL_RELEASE_COMMIT
+
+RUN python -c "import os,re; from pathlib import Path; c=os.environ['BVL_RELEASE_COMMIT']; assert re.fullmatch('[0-9a-f]{40}',c); p=Path('/app/.bvl-release-commit'); p.write_text(c); p.chmod(0o444)"
+
 USER 65532:65532
 
 EXPOSE 8080

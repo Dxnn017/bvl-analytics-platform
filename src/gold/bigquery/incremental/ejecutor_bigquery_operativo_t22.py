@@ -79,6 +79,19 @@ def sha(raw):
 
 
 def commit_actual():
+    marcador = REPO / ".bvl-release-commit"
+
+    if marcador.is_file():
+        commit = marcador.read_text().strip()
+
+        exigir(
+            re.fullmatch(r"[0-9a-f]{40}", commit)
+            is not None,
+            "Release de contenedor incompatible",
+        )
+
+        return commit
+
     exigir(
         not subprocess.check_output(
             ["git", "status", "--porcelain"],
