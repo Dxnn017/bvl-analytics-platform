@@ -93,6 +93,20 @@ def persistir_candidato(cliente, destino, plan, resultado):
 
     bucket = cliente.bucket(BUCKET)
 
+    informes = list(raiz.rglob("resultado_run.json"))
+
+    exigir(
+        len(informes) == 1,
+        "Informe incremental ausente o ambiguo",
+    )
+
+    raw_informe = informes[0].read_bytes()
+
+    exigir(
+        json.loads(raw_informe) == resultado,
+        "Informe incremental incompatible",
+    )
+
     def subir(nombre, raw, content_type):
         blob = bucket.blob(prefijo + nombre)
 
@@ -139,6 +153,12 @@ def persistir_candidato(cliente, destino, plan, resultado):
         "application/octet-stream",
     )
 
+    referencia_informe = subir(
+        "resultado_run_candidato.json",
+        raw_informe,
+        "application/json",
+    )
+
     manifest = {
         "schema_version": "BVL-T21-GOLD-CANDIDATE-v1",
         "status": "GOLD_STAGING_READY",
@@ -149,6 +169,7 @@ def persistir_candidato(cliente, destino, plan, resultado):
         "versions": plan["versiones"],
         "metrics": informe["metrics"],
         "report_sha256": resultado["report_sha256"],
+        "report_ref": referencia_informe,
         "files": [{**delta, "records_count": 56}],
         "quality_approved": False,
         "publication_authorized": False,

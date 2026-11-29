@@ -176,6 +176,33 @@ def main():
     verificar_reserva()
 
 
+    from f8_silver_provenance_v2 import require_gold_consumption
+
+    acreditacion = require_gold_consumption(
+        cliente,
+        plan["silver_context"],
+        leer_ref(cliente, plan["registry"]),
+        leer_ref(
+            cliente,
+            plan["snapshots"]["cotizaciones_vigente"]["manifest"],
+        ),
+        pem,
+        trusted_sha=HUELLA_QUALITY,
+    )
+
+    exigir(
+        acreditacion["gold_consumption_allowed"] is True
+        and acreditacion["mixed"] is True
+        and acreditacion["records_count"] == 83186
+        and acreditacion["files_count"] == 61
+        and acreditacion["rows_by_source"] == {
+            "SMV": 83130, "BVL": 56
+        },
+        "Acreditacion Silver T21 incompatible",
+    )
+
+    verificar_reserva()
+
     spark = SparkSession.builder.appName(
         "BVL-Gold-Incremental-T21"
     ).getOrCreate()
