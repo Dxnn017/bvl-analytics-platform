@@ -1,0 +1,53 @@
+main:
+  params: [args]
+  steps:
+    - validar_entrada:
+        switch:
+          - condition: ${get_type(args) != "map"}
+            next: solicitud_invalida
+
+    - validar_identificadores:
+        switch:
+          - condition: ${get_type(map.get(args, "run_id")) != "string"}
+            next: solicitud_invalida
+          - condition: ${get_type(map.get(args, "attempt_id")) != "string"}
+            next: solicitud_invalida
+          - condition: ${not text.match_regex(args.run_id, "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")}
+            next: solicitud_invalida
+          - condition: ${not text.match_regex(args.attempt_id, "^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")}
+            next: solicitud_invalida
+
+    - validar_referencia_silver:
+        switch:
+          - condition: ${map.get(args, "silver_recibo") == null}
+            next: solicitud_invalida
+
+    - preparar_contexto:
+        assign:
+          - run_id: ${args.run_id}
+          - attempt_id: ${args.attempt_id}
+          - result_uri: ${"gs://bvl26-control-7f3a9c/audit/gold/run_id=" + run_id + "/resultado_run.json"}
+
+    - bloqueo_operativo:
+        return:
+          schema_version: "BVL-GOLD-WORKFLOW-CANDIDATE-v1"
+          status: "EJECUCION_NO_AUTORIZADA"
+          run_id: ${run_id}
+          attempt_id: ${attempt_id}
+          expected_result_uri: ${result_uri}
+          silver_receipt_verified: false
+          quality_verified: false
+          gold_executed: false
+          bigquery_committed: false
+          reconciliation_verified: false
+          visible_as_production: false
+          publication_authorized: false
+          ml_execution_allowed: false
+          automatic_retries: 0
+
+    - solicitud_invalida:
+        return:
+          status: "SOLICITUD_INVALIDA"
+          bigquery_committed: false
+          visible_as_production: false
+          ml_execution_allowed: false

@@ -1,0 +1,41 @@
+{
+  "automatic_retries": 0,
+  "caller_supplied_status_trusted": false,
+  "execution_authorized": false,
+  "final_result_create_only": true,
+  "historical_bigquery_initialization": {
+    "repeat_initialization": false,
+    "requires_evidence_verification": true,
+    "status": "COMPLETED_PHASE_7"
+  },
+  "ml_execution_allowed": false,
+  "ml_requires_separate_authorization": true,
+  "parent_contract_sha256": "e38ca6efe4ee4a091fb83e6e065aa642a3bca261a3b1fcee2a3e7daaccd80ede",
+  "project": "bvl-analytics-2026",
+  "publication_authorized": false,
+  "region": "southamerica-west1",
+  "required_input": [
+    "run_id",
+    "attempt_id",
+    "silver_recibo"
+  ],
+  "result_uri_template": "gs://bvl26-control-7f3a9c/audit/gold/run_id={run_id}/resultado_run.json",
+  "schema_version": "BVL-GOLD-WORKFLOW-INTERFACE-CANDIDATE-v2",
+  "stages": [
+    "VERIFY_SILVER_PUBLICATION",
+    "VERIFY_SIGNED_GOLD_AUTHORIZATION",
+    "ACQUIRE_GOLD_LOCK_AND_CLAIM",
+    "GOLD_DATAPROC",
+    "GOLD_QUALITY",
+    "VERIFY_BIGQUERY_AUTHORIZATION",
+    "BIGQUERY_LOAD",
+    "BIGQUERY_PRECHECK",
+    "BIGQUERY_MERGE",
+    "FINAL_RECONCILIATION",
+    "GOLD_PUBLICATION",
+    "VERIFY_VERSION_LABELS",
+    "FINAL_RESULT"
+  ],
+  "status": "CANDIDATE_NOT_AUTHORIZED",
+  "workflow": "bvl-gold-incremental-f8"
+}
