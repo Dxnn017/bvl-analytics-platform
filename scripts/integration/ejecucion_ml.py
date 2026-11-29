@@ -11,6 +11,12 @@ Lo usa `scripts/processing/riesgo.py` con `--env gcp` ANTES de iniciar Spark:
    (`requests/recurrent/ml/.../request.json`) y esa solicitud fija `paquete_ml.modulos` (SHA-256 de cada
    módulo, fin de línea LF). El ejecutor calcula el SHA de los módulos que REALMENTE está ejecutando y se
    detiene si difieren. También exige que `--gold` sea exactamente `versiones_gold` de la solicitud.
+   Modelo exacto: la solicitud fija `modelo` = {modo: carga, uri, huella} (huella de TODOS los objetos del
+   modelo en GCS: nombre, generación, tamaño, crc32c) o {modo: entrenamiento, uri_destino}; el ejecutor
+   recalcula la huella antes de cargar y se detiene si difiere.
+   Publicación: la solicitud fija `checkpoint_autorizado` (result.json y reporte.json del intento de
+   procesamiento por generación + SHA, y la huella del Parquet). La publicación NO recalcula: verifica ese
+   checkpoint exacto y publica ese Parquet.
 3. Sin duplicados y con recuperación persistente:
    - claim create-only `audit/ml/run_id=/attempt_id=/claim.json`: un intento pertenece a UNA autorización;
    - si existe `result.json` (create-only), la corrida ya terminó: se devuelve sin recalcular;
@@ -33,6 +39,7 @@ from scripts.processing.versiones_gold import TABLAS
 
 CONTROL = "bvl26-control-7f3a9c"
 GOLD_BUCKET = "bvl26-gold-7f3a9c"
+MODELOS_GCP = f"gs://{GOLD_BUCKET}/ml/modelos"
 # Módulos del paquete Dataproc (los mismos que empaqueta scripts/ml/empaquetar_dataproc.py).
 MODULOS = (
     "scripts/__init__.py",
@@ -91,6 +98,69 @@ def crear(st, bucket: str, name: str, doc) -> bool:
         return False
 
 
+def huella_objetos(st, uri: str) -> dict:
+    """Huella exacta de los objetos bajo un prefijo gs:// (nombre relativo, generación, tamaño, crc32c).
+    Cualquier objeto añadido, quitado o reescrito cambia el sha256."""
+    bucket, pref = uri[5:].split("/", 1)
+    pref = pref.rstrip("/") + "/"
+    objs = sorted([b.name[len(pref):], str(b.generation), int(b.size or 0), getattr(b, "crc32c", None)]
+                  for b in st.list_blobs(bucket, prefix=pref))
+    return dict(uri=uri.rstrip("/"), objetos=len(objs), sha256=_sha(_canon(objs)))
+
+
+def destino_modelo(version: str, run_id: str, attempt_id: str, raiz: str = MODELOS_GCP) -> str:
+    """Igual que riesgo.destino_modelo: <raíz>/<version>/<run_id>_attempt_<attempt_id>."""
+    return f"{raiz.rstrip('/')}/{version}/{run_id}_attempt_{attempt_id}"
+
+
+def _misma_huella(a: dict | None, b: dict | None) -> bool:
+    return bool(a and b) and (a.get("uri"), a.get("objetos"), a.get("sha256")) == (b.get("uri"), b.get("objetos"), b.get("sha256"))
+
+
+def _mismo_ref(a: dict | None, b: dict | None) -> bool:
+    return bool(a and b) and (a.get("uri"), str(a.get("generation")), a.get("sha256")) == \
+        (b.get("uri"), str(b.get("generation")), b.get("sha256"))
+
+
+def verificar_modelo(st, sol: dict, *, modelo_uri: str, cargar: bool) -> tuple[list, dict | None]:
+    """Procesamiento: el modelo que se va a usar es EXACTAMENTE el de la solicitud firmada."""
+    modelo = sol.get("modelo") or {}
+    uri = str(modelo_uri or "").rstrip("/")
+    if cargar:
+        if modelo.get("modo") != "carga" or str(modelo.get("uri", "")).rstrip("/") != uri:
+            return ["el modelo a cargar no es el de la solicitud"], None
+        actual = huella_objetos(st, uri)
+        if not actual["objetos"] or not _misma_huella(actual, modelo.get("huella")):
+            return ["la huella del modelo no coincide con la autorizada (objetos añadidos, quitados o reescritos)"], actual
+        return [], dict(modelo, huella=actual)
+    if modelo.get("modo") != "entrenamiento" or str(modelo.get("uri_destino", "")).rstrip("/") != uri:
+        return ["el destino de entrenamiento no es el de la solicitud"], None
+    return [], dict(modelo)
+
+
+def verificar_checkpoint(st, sol: dict, *, run_id: str) -> tuple[list, dict | None]:
+    """Publicación: el checkpoint de staging a publicar es EXACTAMENTE el autorizado (sin recalcular)."""
+    cp = sol.get("checkpoint_autorizado") or {}
+    att = cp.get("attempt_id")
+    if not att:
+        return ["la solicitud de publicación no fija checkpoint_autorizado"], None
+    base = f"audit/ml/run_id={run_id}/attempt_id={att}/"
+    rraw, rref = leer(st, CONTROL, base + "result.json")
+    praw, pref = leer(st, CONTROL, base + "reporte.json")
+    if rraw is None or praw is None:
+        return ["no existe el checkpoint del intento de procesamiento autorizado"], None
+    res, chk = json.loads(rraw), json.loads(praw)
+    actual = huella_objetos(st, chk.get("predicciones_uri", "gs://x/x"))
+    fallas = [m for ok, m in (
+        (_mismo_ref(rref, cp.get("result")), "result.json del procesamiento cambió o no es el autorizado"),
+        (_mismo_ref(pref, cp.get("reporte")), "reporte.json del procesamiento cambió o no es el autorizado"),
+        (res.get("run_id") == run_id and res.get("estado") == R.PROCESADO, "el procesamiento autorizado no terminó en PROCESADO"),
+        (res.get("predicciones_uri") == chk.get("predicciones_uri"), "result y reporte apuntan a predicciones distintas"),
+        (_misma_huella(actual, cp.get("predicciones")) and _misma_huella(actual, chk.get("huella_predicciones")),
+         "el Parquet de predicciones no coincide con el autorizado")) if not ok]
+    return fallas, dict(attempt_id=att, result=rref, reporte=pref, predicciones=actual, documento=chk)
+
+
 # --------------------------------------------------------------------------- verificador y paquete
 def cargar_verificador(ruta: str | None):
     ruta = (ruta or os.getenv("VERIFICADOR_QUALITY", "")).strip()
@@ -115,7 +185,8 @@ def hashes_en_ejecucion(modulos=MODULOS) -> dict:
 
 # --------------------------------------------------------------------------- 1 + 2: autorización y paquete
 def verificar_autorizacion(st, *, run_id: str, attempt_id: str, final: bool, gold: list, verificador,
-                           modulos: dict | None = None, ahora: datetime | None = None) -> dict:
+                           modulos: dict | None = None, ahora: datetime | None = None,
+                           modelo_uri: str = "", cargar_modelo: bool = False) -> dict:
     base = f"authorizations/ml/run_id={run_id}/attempt_id={attempt_id}/"
     raw, ref = leer(st, CONTROL, base + "authorization.json")
     if raw is None:
@@ -162,10 +233,17 @@ def verificar_autorizacion(st, *, run_id: str, attempt_id: str, final: bool, gol
                            if ejecutando.get(m) != paquete["modulos"].get(m))
         if distintos:
             fallas.append(f"el código en ejecución no es el paquete autorizado ({', '.join(distintos)})")
+    modelo = checkpoint = None
+    if not fallas and final:
+        extra, checkpoint = verificar_checkpoint(st, sol, run_id=run_id)
+        fallas += extra
+    elif not fallas:
+        extra, modelo = verificar_modelo(st, sol, modelo_uri=modelo_uri, cargar=cargar_modelo)
+        fallas += extra
     if fallas:
         raise EjecucionRechazada("Autorización ML no acreditada: " + "; ".join(fallas))
     return dict(autorizacion=ref, firma=sig_ref, solicitud=sol_ref, paquete=paquete, etapa=etapa,
-                emitida_por=doc.get("emitida_por"))
+                emitida_por=doc.get("emitida_por"), modelo=modelo, checkpoint=checkpoint)
 
 
 # --------------------------------------------------------------------------- 3: intento único y recuperable
@@ -188,7 +266,9 @@ class Ejecucion:
         claim = dict(schema_version="BVL-ML-CLAIM-v1", run_id=self.run_id, attempt_id=self.attempt_id,
                      autorizacion_sha256=self.ctx["autorizacion"]["sha256"], solicitud_sha256=self.ctx["solicitud"]["sha256"],
                      etapa=self.ctx["etapa"], enable_final_gold_write=self.final, modelo_uri=str(self.args.model or ""),
-                     versiones_gold=dict(zip(TABLAS, self.args.gold)), modelo_version=self.args.version)
+                     versiones_gold=dict(zip(TABLAS, self.args.gold)), modelo_version=self.args.version,
+                     modelo_huella=((self.ctx.get("modelo") or {}).get("huella") or {}).get("sha256"),
+                     checkpoint_reporte_sha256=((self.ctx.get("checkpoint") or {}).get("reporte") or {}).get("sha256"))
         if not crear(self.st, CONTROL, self.base + "claim.json", claim):
             previo = json.loads(leer(self.st, CONTROL, self.base + "claim.json")[0])
             if previo != claim:
@@ -218,7 +298,29 @@ class Ejecucion:
         preds.write.mode("errorifexists").parquet(carpeta)
         log = R.audit(self.args, self.run_id, report)
         doc = dict(schema_version="BVL-ML-REPORTE-v1", predicciones_uri=carpeta, columnas=list(preds.columns),
-                   log=log, reporte=report)
+                   huella_predicciones=huella_objetos(self.st, carpeta), modelo=self._modelo_final(), log=log,
+                   reporte=report)
+        crear(self.st, CONTROL, self.base + "reporte.json", doc)
+        return self.reporte()
+
+    def _modelo_final(self) -> dict | None:
+        """Modelo realmente usado: el autorizado (carga) o el recién entrenado, con su huella exacta."""
+        uri = str(self.args.model or "")
+        if not uri.startswith("gs://"):
+            return None
+        return dict((self.ctx.get("modelo") or {}), huella=huella_objetos(self.st, uri))
+
+    def derivar_de_checkpoint(self) -> dict:
+        """Publicación: el reporte de ESTE intento es el del checkpoint autorizado (mismo Parquet, mismas
+        métricas); solo cambian attempt_id y estado. Create-only: los reintentos usan el mismo."""
+        cp = self.ctx["checkpoint"]
+        chk = cp["documento"]
+        log = dict(chk["log"], attempt_id=self.attempt_id, estado=R.PUBLICADO,
+                   fecha_ejecucion_utc=datetime.now(timezone.utc).isoformat())
+        doc = dict(schema_version="BVL-ML-REPORTE-v1", predicciones_uri=chk["predicciones_uri"],
+                   columnas=chk["columnas"], huella_predicciones=cp["predicciones"], modelo=chk.get("modelo"),
+                   log=log, reporte=chk["reporte"],
+                   checkpoint_autorizado=dict(attempt_id=cp["attempt_id"], result=cp["result"], reporte=cp["reporte"]))
         crear(self.st, CONTROL, self.base + "reporte.json", doc)
         return self.reporte()
 
@@ -288,7 +390,9 @@ class Ejecucion:
                          jobs=[self.job_id(p) for p in (("carga_predicciones", "publicacion") if self.final
                                                         else ("carga_predicciones", "conteos", "registro"))],
                          autorizacion=self.ctx["autorizacion"], solicitud=self.ctx["solicitud"],
-                         paquete_commit=self.ctx["paquete"].get("commit"), predicciones_uri=rep["predicciones_uri"])
+                         paquete_commit=self.ctx["paquete"].get("commit"), predicciones_uri=rep["predicciones_uri"],
+                         huella_predicciones=rep.get("huella_predicciones"), modelo=rep.get("modelo"),
+                         checkpoint_autorizado=rep.get("checkpoint_autorizado"))
         crear(self.st, CONTROL, self.base + "result.json", resultado)
         return dict(json.loads(leer(self.st, CONTROL, self.base + "result.json")[0]), reutilizado=False)
 
@@ -303,5 +407,6 @@ def preparar(args, st=None, bq=None, verificador=None, modulos=None, ahora=None)
         bq = bigquery.Client(project=args.project, location=args.region)
     verificador = verificador if verificador is not None else cargar_verificador(getattr(args, "verificador_quality", None))
     ctx = verificar_autorizacion(st, run_id=args.run_id, attempt_id=str(args.attempt_id), final=bool(args.publicar_final),
-                                 gold=list(args.gold), verificador=verificador, modulos=modulos, ahora=ahora)
+                                 gold=list(args.gold), verificador=verificador, modulos=modulos, ahora=ahora,
+                                 modelo_uri=str(args.model or ""), cargar_modelo=bool(args.load_model))
     return Ejecucion(st, bq, args, ctx)

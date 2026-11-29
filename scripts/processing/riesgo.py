@@ -247,6 +247,8 @@ def main_gcp(args):
         print(json.dumps(dict(terminado, nota="Intento ya completado: no se recalcula.")))
         return terminado
     rep = ejecucion.reporte()
+    if rep is None and args.publicar_final:
+        rep = ejecucion.derivar_de_checkpoint()    # publica el checkpoint autorizado: no recalcula
     if rep is None and ejecucion.modelo_guardado():
         args.load_model = True        # reanudación: el modelo de este intento ya se guardó; no se reentrena
     if rep is None:

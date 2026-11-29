@@ -61,7 +61,7 @@ el destino se calcula como `gs://bvl26-gold-7f3a9c/ml/modelos/<version>/<run_id>
 - **Aún no hay modelo oficial en GCS.** El modelo entrenado y evaluado sobre Gold real existe solo en local
   (`outputs/tmp/ml_gold_real/`, run `local-20261129T111822Z`). El entrenamiento oficial debe correr en Dataproc con
   `sa-bvl-ml` (una vez, autorizado) y quedará en `gs://bvl26-gold-7f3a9c/ml/modelos/rf-bvl-gold-v3/<run_id>_attempt_<attempt>/`.
-- Paquete actual: `bvl_ml.zip` SHA-256 `70444201c2302a141d1268394ff5498adcf64c439c4c9a63fcef79d75f2a05d1`,
+- Paquete actual: `bvl_ml.zip` SHA-256 `7c13bfcdd9e598a3beb28c0dae9eeedd3f1cbbe797bb051ffd89a8a220da6c53`,
   `riesgo_main.py` SHA-256 `1c8470a81753753bf67598a0541556564f7dea59ede6573a2812c1ae2279eafc` (determinista:
   `python -m scripts.ml.empaquetar_dataproc` lo reproduce; la ruta GCS lleva el commit).
 

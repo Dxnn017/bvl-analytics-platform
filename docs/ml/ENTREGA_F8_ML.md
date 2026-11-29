@@ -12,7 +12,7 @@ Estado: **listo para integrar, no ejecutado en GCP** (no tengo permisos de despl
 
 | Archivo | SHA-256 | Uso |
 |---|---|---|
-| `bvl_ml.zip` | `70444201c2302a141d1268394ff5498adcf64c439c4c9a63fcef79d75f2a05d1` | `pythonFileUris` |
+| `bvl_ml.zip` | `7c13bfcdd9e598a3beb28c0dae9eeedd3f1cbbe797bb051ffd89a8a220da6c53` | `pythonFileUris` |
 | `riesgo_main.py` | `1c8470a81753753bf67598a0541556564f7dea59ede6573a2812c1ae2279eafc` | `mainPythonFileUri` |
 | `MANIFIESTO_RELEASE_ML.json` | en el ZIP | commit + SHA de cada módulo |
 
@@ -44,6 +44,16 @@ Destino: `gs://bvl26-gold-7f3a9c/ml/codigo/commit=<commit>/` (lo sube quien teng
        `MANIFIESTO_RELEASE_ML.json` publicado.
      - El ejecutor calcula el SHA de los módulos que **realmente** está ejecutando y se detiene si difieren.
      - También exige que `--gold` coincida con las `versiones_gold` de la solicitud.
+     - **Modelo exacto.** La solicitud fija `modelo`:
+       - `{modo: "carga", uri, huella}`: la huella cubre todos los objetos del modelo en GCS (nombre, generación,
+         tamaño y CRC32C);
+       - `{modo: "entrenamiento", uri_destino}`: el destino exacto del entrenamiento inicial.
+       El ejecutor recalcula la huella antes de cargar el modelo. Si se añadió, quitó o reescribió cualquier objeto,
+       o si el modelo o el modo no son los autorizados, se detiene.
+     - **Checkpoint autorizado para publicación.** La solicitud de publicación fija `checkpoint_autorizado`:
+       `result.json` y `reporte.json` del intento de procesamiento (generación y SHA) y la huella de su Parquet.
+       La publicación **no ejecuta Spark ni recalcula nada**. Verifica ese checkpoint exacto (cualquier cambio de
+       generación, SHA u objeto Parquet la rechaza) y publica ese mismo Parquet.
   3. **Sin duplicados y con recuperación persistente** en `gs://bvl26-control-7f3a9c/audit/ml/run_id=/attempt_id=/`:
      - `claim.json` (create-only): el intento queda ligado a una sola autorización y a unos parámetros; otro claim
        distinto se rechaza.
@@ -74,7 +84,11 @@ Archivo: `config/contrato_gold_ml_v1.json`. Lo propone ML y lo deben ratificar P
      `requests/recurrent/ml/run_id=<run>/attempt_id=<ml>/request.json`. Fija el resultado Gold, sus versiones y el
      paquete ML: commit, manifiesto (generación y SHA) y SHA de cada módulo, leídos de `ML_PAQUETE_MANIFIESTO_URI`.
      Sin paquete fijado no hay solicitud.
-   - La publicación final se pide con `publicar: true`: es otra solicitud y otro intento (`etapa: "ml_publicacion"`).
+   - Procesamiento: la solicitud incluye `modelo_uri` y `modelo_version` (los manda el workflow). El servicio calcula la
+     huella del modelo o, si `modelo_uri` va vacío, el destino del entrenamiento inicial.
+   - La publicación final se pide con `publicar: true` e `intento_procesamiento`: es otra solicitud y otro intento
+     (`etapa: "ml_publicacion"`). El servicio fija el checkpoint de ese intento solo si terminó en `PROCESADO` y su
+     Parquet no cambió.
    - Quality responde con `authorizations/ml/run_id=<run>/attempt_id=<ml>/authorization.json` + `.sig`.
    - El orquestador **acredita el control de Quality**; que el objeto exista no basta. Exige:
      - `run_id` y `attempt_id` exactos, `etapa: "ml"` y `decision: "AUTORIZADA"`;
@@ -177,9 +191,14 @@ los roles de despliegue (ver `docs/despliegue/CLOUD_RUN_BACKEND.md`).
 
 ## 7. Evidencias
 
-- `docs/evidencias/pytest.txt`: 161 pruebas pasan. `tests/test_ejecucion_ml.py` cubre firma obligatoria, contenido,
-  procesamiento frente a publicación, paquete distinto, versiones Gold, intento repetido, caída y recuperación de jobs
-  por 409, job con error y modelo ya guardado. Cubren orquestación, reanudación, solicitud y autorización ML,
+- `docs/evidencias/pytest.txt`: 170 pruebas pasan.
+- `tests/test_ejecucion_ml.py` cubre:
+  - firma obligatoria y contenido de la autorización;
+  - paquete distinto y versiones Gold;
+  - modelo alterado (objeto nuevo, reescrito o quitado), otro modelo y destino de entrenamiento;
+  - intento repetido, caída y recuperación de jobs por 409, y job con error;
+  - publicación del checkpoint exacto sin recalcular, y checkpoint alterado (Parquet, `reporte.json` o `result.json`).
+- `tests/test_ejecucion_ml.py` depende de `tests/test_orquestacion.py`; los dos van en el ZIP. Cubren orquestación, reanudación, solicitud y autorización ML,
   F8, analítica, ML local y backend, más el rechazo de autorizaciones y recibos sin firma o con contenido incorrecto.
 - `docs/evidencias/ml_scoring_gold_real.json` y `.txt`: modo incremental (`--load-model`) sobre la copia de Gold real.
   - Reproduce F1 ALTO 0,6276.

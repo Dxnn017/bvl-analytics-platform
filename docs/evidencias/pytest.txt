@@ -1,6 +1,6 @@
-........................................................................ [ 44%]
-........................................................................ [ 89%]
-.................                                                        [100%]
+........................................................................ [ 42%]
+........................................................................ [ 84%]
+..........................                                               [100%]
 ============================== warnings summary ===============================
 .venv\Lib\site-packages\fastapi\testclient.py:1
   C:\Users\Lenovo LOQ 15ARP9\OneDrive\Documentos\8VO CICLO\BIG DATA\ML-Proyect\bvl-analytics-platform\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
@@ -12,10 +12,10 @@ tests/test_analitica.py::test_endpoint_analitica_local
     + Timedelta(days=1, unit=edges_dti.unit).as_unit(edges_dti.unit)
 
 -- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
-161 passed, 3 warnings in 36.41s
-CORRECTO: el proceso con PID 31600 (proceso secundario de PID 19832)
+170 passed, 3 warnings in 56.84s
+CORRECTO: el proceso con PID 18292 (proceso secundario de PID 27196)
 ha sido terminado.
-CORRECTO: el proceso con PID 19832 (proceso secundario de PID 25180)
+CORRECTO: el proceso con PID 27196 (proceso secundario de PID 35292)
 ha sido terminado.
-CORRECTO: el proceso con PID 25180 (proceso secundario de PID 34660)
+CORRECTO: el proceso con PID 35292 (proceso secundario de PID 30208)
 ha sido terminado.

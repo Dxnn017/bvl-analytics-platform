@@ -127,6 +127,9 @@ def ultimo_intento_ml(run_id: str):
 
 class IntentoML(Intento):
     publicar: bool = False
+    modelo_uri: str = ""            # vacío = entrenamiento inicial (destino calculado)
+    modelo_version: str = ""
+    intento_procesamiento: str = ""  # solo publicación: intento cuyo checkpoint se autoriza a publicar
 
 
 @app.post("/solicitar-autorizacion-ml")
@@ -142,8 +145,17 @@ def solicitar_ml(i: IntentoML):
         paquete = P.paquete_ml_desde_manifiesto(storage(), uri)
     except ValueError as exc:
         return JSONResponse(dict(estado="PAQUETE_ML_INVALIDO", motivo=str(exc)), status_code=422)
+    try:
+        if i.publicar:
+            fijado = dict(checkpoint=P.checkpoint_para_publicacion(storage(), run_id=i.run_id,
+                                                                   intento_procesamiento=i.intento_procesamiento))
+        else:
+            fijado = dict(modelo=P.modelo_para_solicitud(storage(), run_id=i.run_id, attempt_id=i.attempt_id,
+                                                         modelo_uri=i.modelo_uri, version=i.modelo_version))
+    except ValueError as exc:
+        return JSONResponse(dict(estado="NO_FIJABLE", motivo=str(exc)), status_code=422)
     return P.solicitar_autorizacion_ml(storage(), run_id=i.run_id, attempt_id=i.attempt_id, gold=gold,
-                                       paquete=paquete, publicar=i.publicar)
+                                       paquete=paquete, publicar=i.publicar, **fijado)
 
 
 @app.get("/verificar-autorizacion-ml")

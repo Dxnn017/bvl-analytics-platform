@@ -342,8 +342,39 @@ def paquete_ml_desde_manifiesto(client, manifiesto_uri: str) -> dict:
     return dict(commit=doc.get("commit"), manifiesto=ref, archivos=doc.get("archivos"), modulos=doc["modulos"])
 
 
+def modelo_para_solicitud(client, *, run_id: str, attempt_id: str, modelo_uri: str, version: str) -> dict:
+    """Fija el modelo exacto en la solicitud: carga (uri + huella de todos sus objetos) o entrenamiento
+    (destino calculado como en el ejecutor)."""
+    from scripts.integration.ejecucion_ml import destino_modelo, huella_objetos
+    if modelo_uri:
+        huella = huella_objetos(client, modelo_uri)
+        if not huella["objetos"]:
+            raise ValueError(f"El modelo no existe en GCS: {modelo_uri}")
+        return dict(modo="carga", uri=modelo_uri.rstrip("/"), version=version, huella=huella)
+    return dict(modo="entrenamiento", version=version, uri_destino=destino_modelo(version, run_id, attempt_id))
+
+
+def checkpoint_para_publicacion(client, *, run_id: str, intento_procesamiento: str) -> dict:
+    """Fija el checkpoint de staging que se autoriza a publicar: result.json y reporte.json del intento de
+    procesamiento (generación + SHA) y la huella actual de su Parquet, que debe coincidir con la registrada."""
+    from scripts.integration.ejecucion_ml import huella_objetos
+    base = f"gs://{CONTROL}/audit/ml/run_id={run_id}/attempt_id={intento_procesamiento}/"
+    _, res, rref = _leer_fijado(client, base + "result.json")
+    _, chk, pref = _leer_fijado(client, base + "reporte.json")
+    if res is None or chk is None:
+        raise ValueError("El intento de procesamiento no tiene checkpoint completo (result.json y reporte.json).")
+    if res.get("estado") != "PROCESADO" or res.get("run_id") != run_id:
+        raise ValueError("El intento de procesamiento no terminó en PROCESADO para este run_id.")
+    huella = huella_objetos(client, chk["predicciones_uri"])
+    registrada = chk.get("huella_predicciones") or {}
+    if (huella["objetos"], huella["sha256"]) != (registrada.get("objetos"), registrada.get("sha256")):
+        raise ValueError("El Parquet de predicciones cambió desde el procesamiento.")
+    return dict(attempt_id=intento_procesamiento, result=rref, reporte=pref, predicciones=huella)
+
+
 def solicitar_autorizacion_ml(client, *, run_id: str, attempt_id: str, gold: dict, paquete: dict | None,
-                              ahora: datetime | None = None, publicar: bool = False) -> dict:
+                              ahora: datetime | None = None, publicar: bool = False, modelo: dict | None = None,
+                              checkpoint: dict | None = None) -> dict:
     """Solicitud create-only para que Quality autorice ESTE intento ML (el resultado Gold no autoriza ML:
     ml_requires_separate_authorization). Fija el resultado Gold verificado, sus versiones y el paquete ML.
     La autorización debe citar el sha256 de esta solicitud (verificar_autorizacion_ml)."""
@@ -351,10 +382,15 @@ def solicitar_autorizacion_ml(client, *, run_id: str, attempt_id: str, gold: dic
         return dict(estado="GOLD_NO_VERIFICADO", run_id=run_id)
     if not isinstance((paquete or {}).get("modulos"), dict):
         return dict(estado="PAQUETE_ML_SIN_FIJAR", run_id=run_id, motivo="La solicitud debe fijar paquete_ml.modulos.")
+    if publicar and not (checkpoint or {}).get("attempt_id"):
+        return dict(estado="CHECKPOINT_SIN_FIJAR", run_id=run_id, motivo="La publicación debe fijar el checkpoint autorizado.")
+    if not publicar and (modelo or {}).get("modo") not in ("carga", "entrenamiento"):
+        return dict(estado="MODELO_SIN_FIJAR", run_id=run_id, motivo="El procesamiento debe fijar el modelo exacto.")
     name = f"requests/recurrent/ml/run_id={run_id}/attempt_id={attempt_id}/request.json"
     doc = dict(schema_version="BVL-F8-SOLICITUD-AUTORIZACION-ML-CANDIDATO-v1", run_id=run_id, attempt_id=attempt_id,
                gold_resultado=gold.get("resultado"), gold_attempt_id=gold.get("attempt_id"),
                versiones_gold=gold.get("versiones_gold"), paquete_ml=paquete,
+               **(dict(checkpoint_autorizado=checkpoint) if publicar else dict(modelo=modelo)),
                etapa="ml_publicacion" if publicar else "ml", enable_final_gold_write=publicar, solicitado_utc=(ahora or datetime.now(timezone.utc)).isoformat(),
                solicitante="bvl-ingesta-e2e", nota="Solicitud; no autoriza. Quality emite authorization.json/.sig.")
     raw = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")

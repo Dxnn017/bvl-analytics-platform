@@ -113,6 +113,8 @@
       "resultado": ".../result.json (create-only; si existe no se recalcula)",
       "predicciones_parquet": "gs://bvl26-gold-7f3a9c/ml/staging/run_id={run_id}/attempt_id={attempt_id}/escritura={uuid}/",
       "jobs_bigquery": "job_id determinista bvl_ml_{run}_a{attempt}_{carga_predicciones|conteos|registro|publicacion}; 409 -> get_job; job con error -> intento nuevo"
-    }
+    },
+    "vinculo_modelo": "solicitud.modelo = {modo: carga, uri, huella{uri, objetos, sha256 de (nombre, generación, tamaño, crc32c) de todos los objetos}} | {modo: entrenamiento, uri_destino}; el ejecutor recalcula la huella antes de cargar",
+    "vinculo_checkpoint_publicacion": "solicitud.checkpoint_autorizado = {attempt_id de procesamiento, result{uri,generation,sha256}, reporte{uri,generation,sha256}, predicciones{uri,objetos,sha256}}; la publicación no recalcula: verifica el checkpoint exacto y publica ese Parquet (MERGE transaccional)"
   }
 }

@@ -250,7 +250,8 @@ main:
         args:
           url: ${orq + "/solicitar-autorizacion-ml"}
           auth: {type: OIDC}
-          body: {run_id: '${run_id}', attempt_id: '${ml_attempt}'}
+          body: {run_id: '${run_id}', attempt_id: '${ml_attempt}', modelo_uri: '${default(sys.get_env("ML_MODEL_URI"), "")}',
+                 modelo_version: '${sys.get_env("ML_MODEL_VERSION")}'}
         result: sol_ml
     - revisar_solicitud_ml:
         switch:
