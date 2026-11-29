@@ -165,3 +165,97 @@ def preparar_carga_directa(parametros, referencia):
     raw["labels"] = labels
 
     return config, raw
+
+
+def _presentar_carga_supervisada(
+    storage_cliente,
+    bigquery_cliente,
+    parametros,
+    referencia,
+    verificar_autorizacion_operativa,
+):
+    from parquet_autorizado_t21 import (
+        obtener_parquet_verificado,
+    )
+    from ejecutor_bigquery_t21 import recuperar_job
+
+    config, raw = preparar_carga_directa(
+        parametros, referencia
+    )
+
+    verificar_autorizacion_operativa(
+        parametros, referencia, raw
+    )
+
+    estado = preparar_job_persistente(
+        storage_cliente,
+        bigquery_cliente,
+        parametros,
+        "load",
+        raw,
+    )
+
+    jid = estado["job_id"]
+
+    if estado["status"] == "DONE":
+        job = recuperar_job(bigquery_cliente, jid)
+
+        if job is None:
+            raise RuntimeError("JOB_INCIERTO")
+
+        return validar_resultado_carga(job)
+
+    if estado["status"] in ("PENDING", "RUNNING"):
+        return estado
+
+    if estado["status"] != "NOT_SUBMITTED":
+        raise RuntimeError("ESTADO_DESCONOCIDO")
+
+    archivo = obtener_parquet_verificado(
+        storage_cliente, parametros, referencia
+    )
+
+    verificar_autorizacion_operativa(
+        parametros, referencia, raw
+    )
+
+    intencion = estado["intent"]
+
+    intent_ref = registrar_intencion(
+        storage_cliente, intencion
+    )
+
+    verificar_autorizacion_operativa(
+        parametros, referencia, raw
+    )
+
+    try:
+        job = bigquery_cliente.load_table_from_file(
+            archivo,
+            DESTINATION,
+            job_id=jid,
+            project=PROJECT,
+            location=REGION,
+            job_config=config,
+            rewind=True,
+            size=referencia["size_bytes"],
+            num_retries=0,
+            timeout=60,
+        )
+    except Exception as exc:
+        raise RuntimeError(
+            "LOAD_INCIERTO: BLOCK_AND_RECOVER"
+        ) from exc
+
+    resultado = verificar_job(
+        job, intencion, raw
+    )
+
+    return {
+        "status": resultado["state"],
+        "job_id": jid,
+        "intent_ref": intent_ref,
+        "configuration_verified": True,
+        "bigquery_committed": False,
+        "visible_as_production": False,
+    }
