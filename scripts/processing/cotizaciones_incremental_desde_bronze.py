@@ -26,6 +26,19 @@ try:
 except ModuleNotFoundError:
     from f8_cotizaciones_resultado_gcs import persist_result
 
+try:
+    from scripts.processing.f8_cotizaciones_preclaim_candidato import (
+        verify_silver_and_quality, snapshot_silver_create_only, require_quality_fresh, PreclaimNoRatificado)
+except ModuleNotFoundError:
+    from f8_cotizaciones_preclaim_candidato import (
+        verify_silver_and_quality, snapshot_silver_create_only, require_quality_fresh, PreclaimNoRatificado)
+
+try:
+    from scripts.processing.cotizaciones_gcs_f8_io import (
+        read_pinned, strict_document, CONTROL)
+except ModuleNotFoundError:
+    from cotizaciones_gcs_f8_io import read_pinned, strict_document, CONTROL
+
 KEYS = ["fecha_cotizacion", "valor"]
 PARTS = ["anio", "mes"]
 DEFAULT_CURRENT = "/datalake/bvl/silver/mercado_diario/cotizaciones"
@@ -68,8 +81,17 @@ def fingerprint(path):
     return hashlib.sha256("\n".join(sorted(lines)).encode("utf-8")).hexdigest()
 
 
-def load_bronze(spark, paths, when):
-    wrappers = spark.read.option("multiLine", "true").json(paths)
+def load_bronze(spark, paths, when, verified_documents=None):
+    if verified_documents is None:
+        wrappers = spark.read.option("multiLine", "true").json(paths)
+    else:
+        # Spark NO debe reabrir gs:// por nombre luego de verificar SHA/generacion.
+        # RDD distribuye los mismos bytes comprobados en read_pinned.
+        if set(paths) != {uri for uri, _ in verified_documents} or len(paths) != len(verified_documents):
+            raise RuntimeError("Bronze verificado no coincide con entradas del job")
+        lines = [raw.decode("utf-8") for _, raw in verified_documents]
+        wrappers = spark.read.json(spark.sparkContext.parallelize(
+            lines, min(len(lines), max(1, spark.sparkContext.defaultParallelism))))
     if "Resultado" not in wrappers.columns:
         raise RuntimeError("Los JSON nuevos deben contener el array 'Resultado'")
     raw = wrappers.select(F.explode(F.col("Resultado")).alias("row")).select("row.*")
@@ -131,6 +153,18 @@ def main():
     ap.add_argument('--bronze-manifest-sha256')
     ap.add_argument('--attempt-id', help='Intento F8 registrado por Workflows')
     ap.add_argument('--audit-prefix', help='Prefijo create-only Quality Control')
+    # Contexto fijado, aprobado y firmado por Quality para el lote recurrente.
+    ap.add_argument('--f8-context-uri')
+    ap.add_argument('--f8-context-generation')
+    ap.add_argument('--f8-context-sha256')
+    # Quality F8: referencias de autorización firmada fijadas por Workflows.
+    for option in ('quality-authorization-uri','quality-authorization-generation',
+                   'quality-authorization-sha256','quality-signature-uri',
+                   'quality-signature-generation','quality-signature-sha256',
+                   'silver-registry-generation','silver-registry-sha256',
+                   'silver-manifest-uri','silver-manifest-generation',
+                   'silver-manifest-sha256'):
+        ap.add_argument('--'+option)
     ap.add_argument("--current", default=DEFAULT_CURRENT)
     ap.add_argument("--stage-root", default=STAGE_ROOT)
     ap.add_argument("--allow-corrections", action="store_true",
@@ -162,12 +196,75 @@ def main():
         if not (args.bronze and args.run_id and args.bronze_manifest_uri and
                 args.bronze_manifest_generation and args.bronze_manifest_sha256):
             raise SystemExit('ERROR: GCS requiere Bronze, run_id y manifest fijado con generacion+SHA')
-        verified = verify_context(
+        verified, pinned_documents = verify_context(
             gcs_client(), run_id=args.run_id, bronze_inputs=args.bronze,
             bronze_manifest_uri=args.bronze_manifest_uri,
             bronze_manifest_generation=args.bronze_manifest_generation,
             bronze_manifest_sha256=args.bronze_manifest_sha256,
-            silver_current=current, stage_root=stage_root)
+            silver_current=current, stage_root=stage_root, return_payloads=True)
+        # La prevalidación Bronze NO autoriza ejecución ni Stage Silver.
+        # El contexto debe provenir de Control y coincidir exactamente con CLI.
+        if not (args.f8_context_uri and args.f8_context_generation and
+                args.f8_context_sha256):
+            raise SystemExit('QUALITY_F8: contexto firmado y fijado requerido')
+        context_uri = args.f8_context_uri
+        if not context_uri.startswith('gs://bvl26-control-7f3a9c/events/approved/'):
+            raise SystemExit('QUALITY_F8: contexto fuera de eventos aprobados')
+        context_raw = read_pinned(gcs_client(), context_uri,
+                                  args.f8_context_generation,
+                                  args.f8_context_sha256, CONTROL)
+        context = strict_document(context_raw)
+        bronze_spec = context.get('bronze', {}) if type(context) is dict else {}
+        silver_spec = context.get('silver', {}) if type(context) is dict else {}
+        cli_matches = (context.get('run_id') == args.run_id and
+                       context.get('attempt_id') == args.attempt_id and
+                       context.get('ingestion_date') == args.ingestion_date and
+                       context.get('stage_uri', '').rstrip('/') == stage_root and
+                       context.get('audit_prefix') == args.audit_prefix and
+                       bronze_spec.get('input_uris') == args.bronze and
+                       bronze_spec.get('manifest_uri') == args.bronze_manifest_uri and
+                       str(bronze_spec.get('manifest_generation')) == str(args.bronze_manifest_generation) and
+                       bronze_spec.get('manifest_sha256') == args.bronze_manifest_sha256 and
+                       silver_spec.get('version_uri', '').rstrip('/') == current)
+        if not cli_matches:
+            raise SystemExit('QUALITY_F8: contexto no coincide con argumentos')
+        # Bind estricto de argumentos de Workflows al contexto acreditado.
+        qa = context.get('quality_authorization') if type(context) is dict else None
+        required_refs = {
+            'quality_authorization_uri': ('uri', qa),
+            'quality_authorization_generation': ('generation', qa),
+            'quality_authorization_sha256': ('sha256', qa),
+            'quality_signature_uri': ('signature_uri', qa),
+            'quality_signature_generation': ('signature_generation', qa),
+            'quality_signature_sha256': ('signature_sha256', qa),
+            'silver_registry_generation': ('registry_generation', silver_spec),
+            'silver_registry_sha256': ('registry_sha256', silver_spec),
+            'silver_manifest_uri': ('manifest_uri', silver_spec),
+            'silver_manifest_generation': ('manifest_generation', silver_spec),
+            'silver_manifest_sha256': ('manifest_sha256', silver_spec),
+        }
+        for attr, (key, obj) in required_refs.items():
+            actual = getattr(args, attr)
+            if not (type(obj) is dict and actual is not None and
+                    str(actual) == str(obj.get(key))):
+                raise SystemExit('QUALITY_F8: referencia CLI no coincide: ' + attr)
+        from f8_cotizaciones_workflows_contrato import validate as validate_f8_context
+        validate_f8_context(context)
+        if args.allow_corrections:
+            raise SystemExit('QUALITY_F8: correcciones prohibidas en recurrente')
+        # El verificador de firma y autorizacion recurrente sera provisto
+        # mediante release separado de Quality. AUSENCIA => BLOQUEADO.
+        from f8_quality_verifier import verify_f8_recurrent_authorization
+        certification = verify_silver_and_quality(
+            gcs_client(), context, quality_verifier=(
+                lambda c, registry_raw, manifest_raw:
+                    verify_f8_recurrent_authorization(
+                        gcs_client(), c, registry_raw, manifest_raw, context_raw)))
+        # No reutilizar staging de un intento previo, ni siquiera parcialmente.
+        if staging_exists(stage_root):
+            raise SystemExit('QUALITY_F8: staging del intento ya existe; requiere conciliacion')
+        # NINGUNA escritura GCS ocurre antes de pasar Quality.
+        silver_snapshot = snapshot_silver_create_only(gcs_client(), certification, context)
         print('F8_PREFLIGHT|' + json.dumps(verified, sort_keys=True))
         run = args.run_id
     else:
@@ -182,9 +279,10 @@ def main():
              .getOrCreate())
     spark.sparkContext.setLogLevel("ERROR")
     try:
-        old = spark.read.parquet(current)
+        old = spark.read.parquet(silver_snapshot if gcs_mode else current)
         if args.bronze:
-            new = load_bronze(spark, args.bronze, args.ingestion_date)
+            new = load_bronze(spark, args.bronze, args.ingestion_date,
+                              verified_documents=pinned_documents if gcs_mode else None)
         else:
             new = spark.read.parquet(args.incoming_parquet)
         old_schema = {f.name: f.dataType.simpleString() for f in old.schema.fields}
@@ -265,7 +363,12 @@ def main():
         if not partitions or any(y < 1900 or m < 1 or m > 12 for y, m in partitions):
             raise RuntimeError("Fechas invalidas: no es posible determinar particiones")
         stage = stage_root if gcs_mode else f"{stage_root}/run_{run}"
-        if staging_exists(stage):
+        # En GCS, input_silver/ contiene el snapshot de lectura fijado.
+        # Solo comprobamos ausencia previa en todos los destinos de salida.
+        if gcs_mode:
+            if any(staging_exists(f"{stage}/anio={y}/mes={m}") for y, m in partitions):
+                raise RuntimeError("Ya hay particiones staged para este intento")
+        elif staging_exists(stage):
             raise RuntimeError("La ruta staging ya existe")
         report.update(stage=stage, estado="PREPARANDO", particiones=[])
         for y, m in partitions:
@@ -280,6 +383,9 @@ def main():
             expected_keys = final_part.select(*KEYS).distinct().count()
             if expected_count != expected_keys:
                 raise RuntimeError(f"Particion {y}/{m} contiene claves duplicadas")
+            # Verificación repetida de vigencia y referencias inmediatamente antes de escribir.
+            if gcs_mode:
+                require_quality_fresh(gcs_client(), certification, context)
             # Leer de Silver actual, escribir en otra ruta independiente: no hay overwrite sobre input.
             (final_part.drop(*PARTS).write.mode("errorifexists")
              .option("compression", "snappy").parquet(stage_part))

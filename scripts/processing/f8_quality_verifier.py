@@ -1,0 +1,228 @@
+"""F8 Quality: verificación estricta offline y reserva GCS create-only.
+
+El contrato recibido de Quality el 28/11/2026 es CANDIDATO_NO_RATIFICADO.
+La función de producción NO permite ejecutar hasta que Quality distribuya una
+referencia de confianza ratificada y firme el release. Sin rutas de bypass CLI.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import hashlib
+import json
+from pathlib import Path
+import re
+
+from cotizaciones_gcs_f8_io import read_pinned, strict_document, split_uri, CONTROL
+
+SCHEMA = 'BVL-F8-QUALITY-AUTHORIZATION-v1'
+KMS_PEM_SHA256 = 'b19da9a7bc0c801463003ad009223e5f5421204d5f83396f998d1fc89505439f'
+KEY_VERSION = ('projects/bvl-analytics-2026/locations/southamerica-west1/'
+               'keyRings/bvl-bronze-release-329c/cryptoKeys/quality-approved-signer/'
+               'cryptoKeyVersions/1')
+RUN_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{7,90}\Z')
+SHA_RE = re.compile(r'[a-f0-9]{64}\Z')
+UTC_RE = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\Z')
+TOP = {'schema_version','purpose','phase','authorization_id','not_before_utc','expires_at_utc','scope'}
+SCOPE = {'project','region','dataset','service_account','event_id','run_id','attempt_id',
+         'ingestion_date','release','bronze_manifest','silver_registry','silver_manifest',
+         'silver_version','silver_version_uri','stage_uri','audit_prefix',
+         'automatic_retries','publication_allowed','corrections_allowed','delete_allowed'}
+REF = {'uri','generation','sha256'}
+RELEASE = {'commit','manifest_uri','generation','sha256'}
+AUTH_REF = {'uri','generation','sha256','signature_uri','signature_generation','signature_sha256'}
+
+
+class QualityF8Error(ValueError):
+    pass
+
+
+def need(ok, message):
+    if not ok:
+        raise QualityF8Error(message)
+
+
+def obj(value, keys, label):
+    need(type(value) is dict and set(value) == keys, f'{label}: campos desconocidos o ausentes')
+    return value
+
+
+def valid_hash(value):
+    need(type(value) is str and SHA_RE.fullmatch(value) is not None, 'SHA no valido')
+    return value
+
+
+def valid_gen(value):
+    need(type(value) in (str,int) and str(value).isascii() and str(value).isdecimal()
+         and int(value) > 0, 'Generacion no valida')
+    return str(value)
+
+
+def pin_matches(want, actual, label):
+    # En JSON los valores generation se pueden representar como int o string.
+    obj(want, REF, label)
+    obj(actual, REF, label + ' esperado')
+    need(want['uri'] == actual['uri'] and valid_gen(want['generation']) == valid_gen(actual['generation'])
+         and valid_hash(want['sha256']) == valid_hash(actual['sha256']), label + ': referencia distinta')
+
+
+def time_utc(value):
+    need(type(value) is str and UTC_RE.fullmatch(value) is not None, 'Timestamp UTC no canonico')
+    try:
+        return datetime.fromisoformat(value[:-1] + '+00:00')
+    except ValueError as exc:
+        raise QualityF8Error('Timestamp invalido') from exc
+
+
+def verify_signed_claims(raw, signature, pem, context, *, trusted_pem_sha256=KMS_PEM_SHA256,
+                         now=None):
+    """Sin GCP ni efectos secundarios. En tests usa SHA PEM de clave efímera.
+
+    Nunca se obtiene la clave pública de la autorización firmada por el solicitante.
+    """
+    from cryptography.hazmat.primitives import serialization, hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.exceptions import InvalidSignature
+
+    need(type(raw) is bytes and type(signature) is bytes and len(raw) <= 65536,
+         'Autorizacion/firma ausente o excesiva')
+    need(type(pem) is bytes and hashlib.sha256(pem).hexdigest() == trusted_pem_sha256,
+         'Huella PEM no acreditada')
+    public = serialization.load_pem_public_key(pem)
+    need(isinstance(public, ec.EllipticCurvePublicKey) and
+         isinstance(public.curve, ec.SECP256R1), 'No es clave P256')
+    try:
+        public.verify(signature, raw, ec.ECDSA(hashes.SHA256()))
+    except InvalidSignature as exc:
+        raise QualityF8Error('Firma ECDSA Quality invalida') from exc
+
+    a = obj(strict_document(raw), TOP, 'autorizacion')
+    need(a['schema_version'] == SCHEMA and a['purpose'] == 'RECURRENT_PROCESSING' and
+         a['phase'] == 'SILVER_STAGING', 'Contrato o alcance Quality incorrecto')
+    need(type(a['authorization_id']) is str and RUN_RE.fullmatch(a['authorization_id']) is not None,
+         'authorization_id invalido')
+    start, end = time_utc(a['not_before_utc']), time_utc(a['expires_at_utc'])
+    moment = now if now is not None else datetime.now(timezone.utc)
+    need(moment.tzinfo is not None and moment.utcoffset().total_seconds() == 0,
+         'Tiempo de comprobacion no UTC')
+    need(0 < (end-start).total_seconds() <= 1800 and start <= moment < end,
+         'Autorizacion Quality fuera de vigencia')
+    s = obj(a['scope'], SCOPE, 'scope')
+    for k, v in {
+        'project':'bvl-analytics-2026','region':'southamerica-west1','dataset':'smv/cotizaciones',
+        'service_account':'sa-bvl-silver@bvl-analytics-2026.iam.gserviceaccount.com',
+        'run_id':context.get('run_id'),'attempt_id':context.get('attempt_id'),
+        'event_id':context.get('event_id'),'ingestion_date':context.get('ingestion_date'),
+        'silver_version':context['silver']['version'],
+        'silver_version_uri':context['silver']['version_uri'],
+        'stage_uri':context['stage_uri'],'audit_prefix':context['audit_prefix'],
+    }.items():
+        need(type(s[k]) is str and type(v) is str and s[k] == v, 'Quality scope distinto: '+k)
+    need(type(s['automatic_retries']) is int and s['automatic_retries'] == 0 and
+         s['publication_allowed'] is False and s['corrections_allowed'] is False and
+         s['delete_allowed'] is False, 'Prohibiciones Quality alteradas')
+    release = obj(s['release'], RELEASE, 'release')
+    expected_release = obj(context.get('release'), RELEASE, 'release contexto')
+    need(type(release['commit']) is str and re.fullmatch('[0-9a-f]{40}',release['commit']) is not None
+         and release['commit'] == expected_release['commit'], 'Commit release diferente')
+    need(release['manifest_uri'] == expected_release['manifest_uri'] and
+         valid_gen(release['generation']) == valid_gen(expected_release['generation']) and
+         valid_hash(release['sha256']) == valid_hash(expected_release['sha256']),
+         'Release no acreditado por referencias')
+    for label, auth_key, ctx_key in [('Bronze','bronze_manifest','bronze'),
+                                    ('Silver registry','silver_registry','silver'),
+                                    ('Silver manifest','silver_manifest','silver')]:
+        ref = (context[ctx_key] if ctx_key == 'silver' else context['bronze'])
+        prefix = 'manifest_' if ctx_key == 'bronze' else ('registry_' if auth_key=='silver_registry' else 'manifest_')
+        expected = {'uri':ref[prefix+'uri'],
+                    'generation':ref[prefix+'generation'], 'sha256':ref[prefix+'sha256']}
+        pin_matches(s[auth_key], expected, label)
+    return a
+
+
+def authorize_and_reserve(client, context, *, signed_raw, signature, pem, trusted_sha=KMS_PEM_SHA256,
+                          now=None):
+    """Valida autorización y crea reserva única en Control. Llamar antes de escribir staging.
+
+    Pruebas locales usan cliente GCS simulado y PEM temporal; producción debe usar
+    `verify_f8_recurrent_authorization`, que exige trust ratificado.
+    """
+    claims = verify_signed_claims(signed_raw, signature, pem, context,
+                                   trusted_pem_sha256=trusted_sha, now=now)
+    auth_id = claims['authorization_id']
+    # V2: el claim se ancla al intento (no solo authorization_id).
+    reservation = (f'locks/recurrent/silver/cotizaciones/run_id={context["run_id"]}/'
+                   f'attempt_id={context["attempt_id"]}/claim.json')
+    payload = {
+        'schema_version':'BVL-F8-RESERVATION-CANDIDATE-v2',
+        'created_at_utc':datetime.now(timezone.utc).isoformat().replace('+00:00','Z'),
+        'authorization_id':auth_id,
+        'authorization_sha256':hashlib.sha256(signed_raw).hexdigest(),
+        'event_id':context['event_id'],
+        'run_id':context['run_id'],
+        'attempt_id':context['attempt_id'],
+        'release_commit':claims['scope']['release']['commit']
+    }
+    data = json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(',',':')).encode('utf-8')
+    blob = client.bucket(CONTROL).blob(reservation)
+    # Sin retry; si hubo timeout no podemos crear otro intento ni borrar el lock.
+    blob.upload_from_string(data,content_type='application/json', if_generation_match=0,retry=None)
+    need(valid_gen(blob.generation).isdigit(), 'Reserva sin generacion confirmada')
+    saved = read_pinned(client, f'gs://{CONTROL}/{reservation}', blob.generation,
+                        hashlib.sha256(data).hexdigest(), CONTROL)
+    need(saved == data, 'Reserva no verificada')
+    return {'authorization_id':auth_id, 'reservation_uri':f'gs://{CONTROL}/{reservation}',
+            'reservation_generation':str(blob.generation),
+            'authorization_sha256':payload['authorization_sha256'],
+            'expires_at_utc':claims['expires_at_utc']}
+
+
+def verify_f8_recurrent_authorization(client, context, registry_raw, manifest_raw, context_raw):
+    """Única entrada productiva: falla sin trust Quality ratificado.
+
+    Firma y reserva se comprueban en esta función, antes del snapshot Silver.
+    El contenido oficial de current/manifest se valida por el preclaim.
+    """
+    # --files de Dataproc distribuye el trust junto al driver, no como --py-files.
+    # Nunca se sustituye por datos de la autorización solicitante.
+    try:
+        from pyspark import SparkFiles
+        trust_file = Path(SparkFiles.get('f8_quality_trust_candidato.json'))
+    except ImportError:
+        trust_file = Path(__file__).with_name('f8_quality_trust_candidato.json')
+    if not trust_file.is_file():
+        trust_file = Path(__file__).with_name('f8_quality_trust_candidato.json')
+    need(trust_file.is_file(), 'QUALITY_F8_TRUST_NO_ACREDITADO')
+    trust = strict_document(trust_file.read_bytes())
+    need(trust.get('operationally_ratified') is True and trust.get('execution_authorized') is True,
+         'QUALITY_F8_CONTRATO_CANDIDATO_NO_RATIFICADO')
+    need(trust.get('public_key_pem_sha256') == KMS_PEM_SHA256 and
+         trust.get('algorithm') == 'EC_SIGN_P256_SHA256' and trust.get('signature_encoding') == 'DER' and
+         trust.get('signed_content') == 'EXACT_JSON_BYTES', 'Quality trust distinto')
+    need(trust.get('project') == 'bvl-analytics-2026' and
+         trust.get('region') == 'southamerica-west1', 'Trust fuera de proyecto')
+    qa = obj(context.get('quality_authorization'), AUTH_REF, 'referencias autorizacion')
+    run, attempt = context['run_id'], context['attempt_id']
+    base = f'gs://{CONTROL}/authorizations/recurrent/silver/cotizaciones/run_id={run}/attempt_id={attempt}/'
+    need(qa['uri'] == base+'authorization.json' and qa['signature_uri'] == base+'authorization.sig',
+         'Quality authorization fuera de intento')
+    signed_raw = read_pinned(client, qa['uri'], qa['generation'], qa['sha256'], CONTROL)
+    signature = read_pinned(client, qa['signature_uri'], qa['signature_generation'],
+                            qa['signature_sha256'], CONTROL)
+    # La referencia pública viene del KMS fijado; nunca de datos del lote.
+    from google.cloud import kms
+    pub = kms.KeyManagementServiceClient().get_public_key(name=KEY_VERSION)
+    need(pub.algorithm == kms.CryptoKeyVersion.CryptoKeyVersionAlgorithm.EC_SIGN_P256_SHA256,
+         'Algoritmo KMS no P256')
+    pem = pub.pem.encode('utf-8')
+    # Release fijado por generación y SHA-256; lectura antes de consumir el claim.
+    release = context['release']
+    rb, _ = split_uri(release['manifest_uri'])
+    need(rb == CONTROL, 'Release manifest fuera de Control')
+    read_pinned(client, release['manifest_uri'], release['generation'],
+                release['sha256'], CONTROL)
+    # V2: las firmas históricas son pruebas de procedencia, NO permisos para F8.
+    # Verificar ambas antes de crear la reserva create-only.
+    from f8_silver_provenance_v2 import verify_history
+    verify_history(client, context, registry_raw, manifest_raw, pem, trusted_sha=KMS_PEM_SHA256)
+    return authorize_and_reserve(client, context, signed_raw=signed_raw, signature=signature,
+                                 pem=pem, trusted_sha=KMS_PEM_SHA256)

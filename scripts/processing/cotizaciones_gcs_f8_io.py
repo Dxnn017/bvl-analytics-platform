@@ -81,7 +81,7 @@ def read_pinned(client, uri, generation, expected_sha, allowed_bucket):
 
 def verify_context(client, *, run_id, bronze_inputs, bronze_manifest_uri,
                    bronze_manifest_generation, bronze_manifest_sha256,
-                   silver_current, stage_root):
+                   silver_current, stage_root, return_payloads=False):
     """Verifica exactamente 1 lote SMV cotizaciones, sin escrituras ni Spark.
 
     NOTA: Falta un mecanismo independiente de autorizacion/firma Quality F8.
@@ -118,24 +118,35 @@ def verify_context(client, *, run_id, bronze_inputs, bronze_manifest_uri,
          'Identidad de manifest distinta')
     must(manifest.get('status') == 'BRONZE_COMPLETADO' and manifest.get('quality_approved') is True,
          'Bronze no esta cerrado y aprobado')
+    must(manifest.get('silver_consumption_allowed') is True,
+         'Quality Bronze no habilito consumo Silver')
     files = manifest.get('files')
     must(isinstance(files, list) and len(files) == len(bronze_inputs),
          'Inventario manifest distinto')
     listed = []
+    payloads = []
+    total_bytes = 0
     for item in files:
         must(isinstance(item, dict), 'Objeto manifest invalido')
         uri = item.get('uri')
         gen = item.get('generation')
         sha = item.get('sha256')
         size = item.get('size_bytes')
-        must(type(size) is int and size > 0, 'Tamano Bronze invalido')
+        must(type(size) is int and 0 < size <= 25 * 1024 * 1024,
+             'Tamano Bronze F8 fuera de 25 MiB por archivo')
+        total_bytes += size
+        must(total_bytes <= 128 * 1024 * 1024,
+             'Lote Bronze excede el maximo de 128 MiB para lectura fijada en driver')
         # La lectura fijada revisa generacion+SHA del objeto oficial, no landing.
         obj_raw = read_pinned(client, uri, gen, sha, BRONZE)
         must(len(obj_raw) == size, 'Tamano Bronze distinto')
         listed.append(uri)
+        if return_payloads:
+            must(obj_raw[:1] in (b'{', b'['), 'Bronze JSON invalido')
+            payloads.append((uri, obj_raw))
     must(set(listed) == set(bronze_inputs) and len(set(listed)) == len(listed),
          'Las entradas no coinciden con el manifest fijado')
-    return {'estado': 'ENTRADAS_GCS_VERIFICADAS_STAGING_NO_AUTORIZADO',
+    result = {'estado': 'ENTRADAS_GCS_VERIFICADAS_STAGING_NO_AUTORIZADO',
             'run_id': run_id, 'dataset': 'smv/cotizaciones',
             'bronze_input_uris': list(bronze_inputs),
             'bronze_manifest_uri': bronze_manifest_uri,
@@ -144,6 +155,9 @@ def verify_context(client, *, run_id, bronze_inputs, bronze_manifest_uri,
             'silver_current': silver_current.rstrip('/'),
             'stage_root': stage_root.rstrip('/'),
             'archivos': len(listed), 'publicacion': False}
+    # Los bytes fijados no vuelven a descargarse con Spark: se transforman desde memoria.
+    # Este limite operacional F8 es para lotes pequenos de cotizaciones; no para masivos.
+    return (result, payloads) if return_payloads else result
 
 
 def _object_names(client, uri):

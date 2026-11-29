@@ -116,6 +116,45 @@ def validate(context):
              f"run_id={run}/attempt_id={attempt}/")
     require(c.get("stage_uri") == stage, "staging fuera del intento")
     require(c.get("audit_prefix") == audit, "auditoría fuera del intento")
+    # El evento Quality F8 es una referencia externa al contrato historico.
+    # Si existe, solo se acepta la ruta de eventos aprobados y se exige pin.
+    quality = c.get('quality_context')
+    if quality is not None:
+        quality = obj(quality, 'quality_context')
+        quri = quality.get('uri')
+        qpath = path_parts(quri, CONTROL)
+        require(qpath.startswith('events/approved/') and qpath.endswith('.json'),
+                'quality_context fuera de eventos aprobados')
+        generation(quality.get('generation'), 'quality_context generation')
+        sha(quality.get('sha256'), 'quality_context sha256')
+    # Cierre recurrente: presencia y formato de las referencias firmadas.
+    qa = c.get('quality_authorization')
+    if qa is not None:
+        qa = obj(qa, 'quality_authorization')
+        expected_auth = (f'gs://{CONTROL}/authorizations/recurrent/silver/cotizaciones/'
+                         f'run_id={run}/attempt_id={attempt}/')
+        require(set(qa) == {'uri', 'generation', 'sha256', 'signature_uri',
+                             'signature_generation', 'signature_sha256'},
+                'referencias Quality incompletas')
+        require(qa['uri'] == expected_auth + 'authorization.json' and
+                qa['signature_uri'] == expected_auth + 'authorization.sig',
+                'autorizacion Quality fuera del intento')
+        for k in ('generation', 'signature_generation'):
+            generation(qa[k], k)
+        for k in ('sha256', 'signature_sha256'):
+            sha(qa[k], k)
+        require(isinstance(c.get('event_id'), str) and RUN_PATTERN.fullmatch(c['event_id']) is not None,
+                'event_id requerido')
+        release = obj(c.get('release'), 'release')
+        require(set(release) == {'commit','manifest_uri','generation','sha256'},
+                'release incompleto')
+        require(isinstance(release['commit'], str) and
+                re.fullmatch(r'[a-f0-9]{40}', release['commit']) is not None,
+                'commit release inválido')
+        path_parts(release['manifest_uri'], CONTROL)
+        generation(release['generation'], 'release generation')
+        sha(release['sha256'], 'release sha256')
+        require(quality is not None, 'quality_context aprobado requerido')
     return c
 
 def plan(context):
@@ -131,6 +170,25 @@ def plan(context):
             "--current", s["version_uri"],
             "--stage-root", c["stage_uri"],
             "--audit-prefix", c["audit_prefix"]]
+    quality = c.get('quality_context')
+    if quality:
+        args += ['--f8-context-uri', quality['uri'],
+                 '--f8-context-generation', str(quality['generation']),
+                 '--f8-context-sha256', quality['sha256']]
+    qa = c.get('quality_authorization')
+    if qa:
+        args.extend([
+            '--quality-authorization-uri', qa['uri'],
+            '--quality-authorization-generation', str(qa['generation']),
+            '--quality-authorization-sha256', qa['sha256'],
+            '--quality-signature-uri', qa['signature_uri'],
+            '--quality-signature-generation', str(qa['signature_generation']),
+            '--quality-signature-sha256', qa['signature_sha256'],
+            '--silver-registry-generation', str(s['registry_generation']),
+            '--silver-registry-sha256', s['registry_sha256'],
+            '--silver-manifest-uri', s['manifest_uri'],
+            '--silver-manifest-generation', str(s['manifest_generation']),
+            '--silver-manifest-sha256', s['manifest_sha256']])
     return {
         "schema_version": SCHEMA,
         "estado": "CANDIDATO_NO_AUTORIZA_EJECUCION",
@@ -141,8 +199,14 @@ def plan(context):
         "service_account": SA,
         "entrypoint": "scripts/processing/cotizaciones_incremental_desde_bronze.py",
         "py_files": ["scripts/processing/cotizaciones_gcs_f8_io.py",
-                     "scripts/processing/f8_cotizaciones_resultado_gcs.py"],
-        "python_dependencies": ["pyspark (runtime Dataproc)", "google-cloud-storage"],
+                     "scripts/processing/f8_cotizaciones_resultado_gcs.py",
+                     "scripts/processing/f8_cotizaciones_preclaim_candidato.py",
+                     "scripts/processing/f8_cotizaciones_workflows_contrato.py",
+                     "scripts/processing/f8_quality_verifier.py",
+                     "scripts/processing/f8_silver_provenance_v2.py"],
+        "files": ["scripts/processing/f8_quality_trust_candidato.json (SOLO ratificado Quality)"],
+        "python_dependencies": ["pyspark (runtime Dataproc)", "google-cloud-storage",
+                                "google-cloud-kms", "cryptography"],
         "job_args_candidate": args,
         "verified_refs_required_by_quality": {
             "silver_registry": {
@@ -157,14 +221,19 @@ def plan(context):
         },
         "stage_uri": c["stage_uri"], "audit_prefix": c["audit_prefix"],
         "audit_result_uri": c["audit_prefix"] + "result.json",
+        "reservation_v2_uri": (f"gs://{CONTROL}/locks/recurrent/silver/cotizaciones/"
+                               f"run_id={c['run_id']}/attempt_id={c['attempt_id']}/claim.json"),
         "audit_result_schema": "BVL-F8-SILVER-COTIZACIONES-RESULTADO-CANDIDATO-v1",
         "workflow_result_rule": "Confirmar job + leer result.json por generacion y SHA; fallo sin recibo = FALLO",
         "output_states_candidate": ["SIN_CAMBIOS", "STAGING_VALIDADO_NO_PUBLICADO",
                                     "BLOQUEADO_CORRECCIONES", "FALLO"],
         "quality_release_required": True,
         "publication_allowed": False,
-        "pending": ["validación real del current.json y manifest Silver por generación y SHA",
-                    "autorización firmada Quality F8, IAM y control de exclusividad",
+        "pending": ["Ratificar comprobaciones F6 oficiales con Quality (registro no tiene firma independiente)",
+                    "Ratificación oficial trust Quality, KMS y reserva V2 en IAM",
+                    "Exclusión global entre intentos diferentes del mismo run_id (Quality)",
+                    "Validación semántica de aprobación Quality histórica (Quality)",
+                    "Acreditar el quality_context firmado y las referencias de evento aprobado",
                     "validar recepción, integridad y generacion del resultado en GCS real",
                     "empaquetado/acreditación SHA del entrypoint y py-files para Dataproc"],
     }

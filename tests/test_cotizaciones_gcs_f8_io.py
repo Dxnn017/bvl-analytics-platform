@@ -49,7 +49,7 @@ def make_case():
     file_sha = hashlib.sha256(payload).hexdigest()
     manifest = {
         'run_id': RUN, 'dataset': 'smv/cotizaciones', 'status': 'BRONZE_COMPLETADO',
-        'quality_approved': True,
+        'quality_approved': True, 'silver_consumption_allowed': True,
         'files': [{'uri': BR, 'generation': '17', 'size_bytes': len(payload), 'sha256': file_sha}]
     }
     raw = json.dumps(manifest, sort_keys=True).encode()
@@ -114,3 +114,17 @@ class TestIO(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+# Caso adicional de seguridad F8: el histórico Bronze aprobado no equivale a
+# autorización para consumirlo en un lote recurrente Silver.
+class TestBronzeConsumptionGate(unittest.TestCase):
+    def test_bronze_sin_permiso_explicito_no_pasa(self):
+        client, kw = make_case()
+        bucket, name = io.split_uri(kw['bronze_manifest_uri'])
+        blob = client.blobs[(bucket, name)]
+        record = json.loads(blob._data)
+        record['silver_consumption_allowed'] = False
+        blob._data = json.dumps(record, sort_keys=True).encode('utf-8')
+        kw['bronze_manifest_sha256'] = hashlib.sha256(blob._data).hexdigest()
+        with self.assertRaisesRegex(ValueError, 'no habilito consumo'):
+            io.verify_context(client, **kw)

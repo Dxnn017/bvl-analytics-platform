@@ -1,0 +1,16 @@
+{
+  "status": "CANDIDATO_NO_RATIFICADO",
+  "project": "bvl-analytics-2026",
+  "region": "southamerica-west1",
+  "keyring": "bvl-bronze-release-329c",
+  "key": "quality-approved-signer",
+  "key_version": "1",
+  "algorithm": "EC_SIGN_P256_SHA256",
+  "signature_encoding": "DER",
+  "signed_content": "EXACT_JSON_BYTES",
+  "public_key_pem_sha256": "b19da9a7bc0c801463003ad009223e5f5421204d5f83396f998d1fc89505439f",
+  "signer": "sa-bvl-quality@bvl-analytics-2026.iam.gserviceaccount.com",
+  "maximum_validity_seconds": 1800,
+  "operationally_ratified": false,
+  "execution_authorized": false
+}
