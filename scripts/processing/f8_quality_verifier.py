@@ -141,39 +141,68 @@ def verify_signed_claims(raw, signature, pem, context, *, trusted_pem_sha256=KMS
 
 def authorize_and_reserve(client, context, *, signed_raw, signature, pem, trusted_sha=KMS_PEM_SHA256,
                           now=None):
-    """Valida autorización y crea reserva única en Control. Llamar antes de escribir staging.
+    """Valida autorización y crea lock por lote y claim por intento (V3).
 
     Pruebas locales usan cliente GCS simulado y PEM temporal; producción debe usar
     `verify_f8_recurrent_authorization`, que exige trust ratificado.
     """
     claims = verify_signed_claims(signed_raw, signature, pem, context,
                                    trusted_pem_sha256=trusted_sha, now=now)
+    # V3: exclusión persistente por run_id ANTES de registrar el intento.
+    # La adquisición no tiene retry ni compensación automática; cualquier fallo
+    # intermedio deja el lote bloqueado para recuperación independiente Quality.
     auth_id = claims['authorization_id']
-    # V2: el claim se ancla al intento (no solo authorization_id).
-    reservation = (f'locks/recurrent/silver/cotizaciones/run_id={context["run_id"]}/'
-                   f'attempt_id={context["attempt_id"]}/claim.json')
+    run_id, attempt_id = context['run_id'], context['attempt_id']
+    base = f'locks/recurrent/silver/cotizaciones/run_id={run_id}/'
+    active = base + 'active.json'
+    reservation = base + f'attempt_id={attempt_id}/claim.json'
     payload = {
-        'schema_version':'BVL-F8-RESERVATION-CANDIDATE-v2',
-        'created_at_utc':datetime.now(timezone.utc).isoformat().replace('+00:00','Z'),
-        'authorization_id':auth_id,
-        'authorization_sha256':hashlib.sha256(signed_raw).hexdigest(),
-        'event_id':context['event_id'],
-        'run_id':context['run_id'],
-        'attempt_id':context['attempt_id'],
-        'release_commit':claims['scope']['release']['commit']
+        'schema_version': 'BVL-F8-EXCLUSION-CONTRACT-v3',
+        'authorization_id': auth_id,
+        'authorization_sha256': hashlib.sha256(signed_raw).hexdigest(),
+        'event_id': context['event_id'],
+        'run_id': run_id,
+        'attempt_id': attempt_id,
+        'release_commit': claims['scope']['release']['commit'],
+        'created_at_utc': (now if now is not None else datetime.now(timezone.utc)).isoformat()
+                          .replace('+00:00', 'Z'),
     }
-    data = json.dumps(payload, ensure_ascii=True, sort_keys=True, separators=(',',':')).encode('utf-8')
-    blob = client.bucket(CONTROL).blob(reservation)
-    # Sin retry; si hubo timeout no podemos crear otro intento ni borrar el lock.
-    blob.upload_from_string(data,content_type='application/json', if_generation_match=0,retry=None)
-    need(valid_gen(blob.generation).isdigit(), 'Reserva sin generacion confirmada')
-    saved = read_pinned(client, f'gs://{CONTROL}/{reservation}', blob.generation,
-                        hashlib.sha256(data).hexdigest(), CONTROL)
-    need(saved == data, 'Reserva no verificada')
-    return {'authorization_id':auth_id, 'reservation_uri':f'gs://{CONTROL}/{reservation}',
-            'reservation_generation':str(blob.generation),
-            'authorization_sha256':payload['authorization_sha256'],
-            'expires_at_utc':claims['expires_at_utc']}
+    data = json.dumps(payload, ensure_ascii=True, sort_keys=True,
+                      separators=(',', ':'), allow_nan=False).encode('utf-8')
+    digest = hashlib.sha256(data).hexdigest()
+    bucket = client.bucket(CONTROL)
+
+    def create_and_verify(name):
+        # El primer intento que llega adquiere la creación; no se hace GET+PUT.
+        blob = bucket.blob(name)
+        blob.upload_from_string(data, content_type='application/json',
+                                if_generation_match=0, retry=None)
+        generation = valid_gen(blob.generation)
+        actual = read_pinned(client, f'gs://{CONTROL}/{name}', generation,
+                             digest, CONTROL)
+        need(actual == data, 'Reserva V3 no confirma bytes persistidos')
+        return generation
+
+    # Orden impuesto por exclusion_recurrente_v3.json:
+    # ACQUIRE_ACTIVE_LOCK -> VERIFY_ACTIVE_LOCK -> CREATE_PERSISTENT_CLAIM
+    # -> VERIFY_PERSISTENT_CLAIM -> REVALIDATE_AUTHORIZATION.
+    active_gen = create_and_verify(active)
+    claim_gen = create_and_verify(reservation)
+    need(read_pinned(client, f'gs://{CONTROL}/{active}', active_gen, digest, CONTROL) == data,
+         'Lock activo cambiado antes de procesar')
+    verify_signed_claims(signed_raw, signature, pem, context,
+                         trusted_pem_sha256=trusted_sha,
+                         now=now if now is not None else datetime.now(timezone.utc))
+    return {
+        'authorization_id': auth_id,
+        'active_lock_uri': f'gs://{CONTROL}/{active}',
+        'active_lock_generation': active_gen,
+        'active_lock_sha256': digest,
+        'reservation_uri': f'gs://{CONTROL}/{reservation}',
+        'reservation_generation': claim_gen,
+        'authorization_sha256': payload['authorization_sha256'],
+        'expires_at_utc': claims['expires_at_utc'],
+    }
 
 
 def verify_f8_recurrent_authorization(client, context, registry_raw, manifest_raw, context_raw):
@@ -220,7 +249,7 @@ def verify_f8_recurrent_authorization(client, context, registry_raw, manifest_ra
     need(rb == CONTROL, 'Release manifest fuera de Control')
     read_pinned(client, release['manifest_uri'], release['generation'],
                 release['sha256'], CONTROL)
-    # V2: las firmas históricas son pruebas de procedencia, NO permisos para F8.
+    # Las firmas históricas prueban procedencia; NO autorizan una ejecución F8.
     # Verificar ambas antes de crear la reserva create-only.
     from f8_silver_provenance_v2 import verify_history
     verify_history(client, context, registry_raw, manifest_raw, pem, trusted_sha=KMS_PEM_SHA256)

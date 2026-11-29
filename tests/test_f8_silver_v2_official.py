@@ -131,9 +131,12 @@ class TestSilverV2(unittest.TestCase):
     def test_v2_workflow_proporciona_ruta_reserva(self):
         c,_,_,_,_=auth_fixture()
         plan=workflows.plan(c)
-        self.assertEqual(plan['reservation_v2_uri'],
+        self.assertEqual(plan['persistent_claim_v3_uri'],
             'gs://bvl26-control-7f3a9c/locks/recurrent/silver/cotizaciones/'
             f'run_id={c["run_id"]}/attempt_id={c["attempt_id"]}/claim.json')
+        self.assertEqual(plan['active_lock_v3_uri'],
+            'gs://bvl26-control-7f3a9c/locks/recurrent/silver/cotizaciones/'
+            f'run_id={c["run_id"]}/active.json')
         self.assertFalse(plan['ready_for_cloud'])
         self.assertIn('scripts/processing/f8_silver_provenance_v2.py',plan['py_files'])
 

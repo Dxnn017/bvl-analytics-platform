@@ -149,6 +149,7 @@ class QualityCryptography(unittest.TestCase):
         c,d,k,pem,pin=fixture();raw,sig=signed(d,k);cl=FakeClient()
         a=v.authorize_and_reserve(cl,c,signed_raw=raw,signature=sig,pem=pem,trusted_sha=pin,now=NOW)
         self.assertTrue(a['reservation_uri'].endswith('run_id='+c['run_id']+'/attempt_id='+c['attempt_id']+'/claim.json'))
+        self.assertTrue(a['active_lock_uri'].endswith('run_id='+c['run_id']+'/active.json'))
         with self.assertRaisesRegex(ValueError,'duplicada'):
             v.authorize_and_reserve(cl,c,signed_raw=raw,signature=sig,pem=pem,trusted_sha=pin,now=NOW)
     def test_trust_de_quality_sigue_no_ratificado(self):

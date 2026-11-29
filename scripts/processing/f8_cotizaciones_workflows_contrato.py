@@ -221,8 +221,11 @@ def plan(context):
         },
         "stage_uri": c["stage_uri"], "audit_prefix": c["audit_prefix"],
         "audit_result_uri": c["audit_prefix"] + "result.json",
-        "reservation_v2_uri": (f"gs://{CONTROL}/locks/recurrent/silver/cotizaciones/"
-                               f"run_id={c['run_id']}/attempt_id={c['attempt_id']}/claim.json"),
+        "active_lock_v3_uri": (f"gs://{CONTROL}/locks/recurrent/silver/cotizaciones/"
+                               f"run_id={c['run_id']}/active.json"),
+        "persistent_claim_v3_uri": (f"gs://{CONTROL}/locks/recurrent/silver/cotizaciones/"
+                                    f"run_id={c['run_id']}/attempt_id={c['attempt_id']}/claim.json"),
+        "exclusion_contract": "BVL-F8-EXCLUSION-CONTRACT-v3",
         "audit_result_schema": "BVL-F8-SILVER-COTIZACIONES-RESULTADO-CANDIDATO-v1",
         "workflow_result_rule": "Confirmar job + leer result.json por generacion y SHA; fallo sin recibo = FALLO",
         "output_states_candidate": ["SIN_CAMBIOS", "STAGING_VALIDADO_NO_PUBLICADO",
@@ -230,8 +233,8 @@ def plan(context):
         "quality_release_required": True,
         "publication_allowed": False,
         "pending": ["Ratificar comprobaciones F6 oficiales con Quality (registro no tiene firma independiente)",
-                    "Ratificación oficial trust Quality, KMS y reserva V2 en IAM",
-                    "Exclusión global entre intentos diferentes del mismo run_id (Quality)",
+                    "Ratificación oficial trust Quality, KMS y exclusión V3 en IAM",
+                    "Liberación supervisada de active.json, reconciliación previa y aprobación independiente (Quality)",
                     "Validación semántica de aprobación Quality histórica (Quality)",
                     "Acreditar el quality_context firmado y las referencias de evento aprobado",
                     "validar recepción, integridad y generacion del resultado en GCS real",
