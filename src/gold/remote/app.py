@@ -9,6 +9,16 @@ from entrada_workflow_t22 import (
     ejecutar_workflow,
 )
 
+
+from ejecutor_integrado_t22 import (
+    preparar_ejecucion,
+    verificar_exclusion_integrada,
+    invocar_bigquery_supervisado,
+    preparar_cierre_integrado,
+    publicar_cierre_integrado,
+)
+
+
 PROJECT = "bvl-analytics-2026"
 REGION = "southamerica-west1"
 
