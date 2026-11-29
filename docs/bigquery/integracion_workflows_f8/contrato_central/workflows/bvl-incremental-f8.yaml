@@ -1,0 +1,54 @@
+main:
+  params: [args]
+  steps:
+    - validate_mode:
+        switch:
+          - condition: ${get_type(args) != "map"}
+            next: blocked
+          - condition: ${map.get(args, "mode") != "DEMO_LOCAL"}
+            next: blocked
+
+    - evaluate_silver:
+        switch:
+          - condition: ${map.get(args, "silver_status") == "SIN_CAMBIOS"}
+            next: no_changes
+          - condition: ${map.get(args, "silver_status") == "STAGING_VALIDADO_NO_PUBLICADO"}
+            next: quality_pending
+          - condition: ${map.get(args, "silver_status") == "BLOQUEADO_CORRECCIONES"}
+            next: corrections_blocked
+          - condition: true
+            next: failed
+
+    - no_changes:
+        return:
+          status: "SIN_CAMBIOS"
+          simulation: true
+          gold_executed: false
+          bigquery_executed: false
+
+    - quality_pending:
+        return:
+          status: "QUALITY_SILVER_PENDIENTE"
+          simulation: true
+          gold_executed: false
+          bigquery_executed: false
+
+    - corrections_blocked:
+        return:
+          status: "BLOQUEADO_CORRECCIONES"
+          simulation: true
+          gold_executed: false
+          bigquery_executed: false
+
+    - failed:
+        return:
+          status: "FALLO"
+          simulation: true
+          gold_executed: false
+          bigquery_executed: false
+
+    - blocked:
+        return:
+          status: "EJECUCION_NO_AUTORIZADA"
+          execution_authorized: false
+          publication_authorized: false

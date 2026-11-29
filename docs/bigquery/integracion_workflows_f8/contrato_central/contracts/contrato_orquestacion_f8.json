@@ -1,0 +1,52 @@
+{
+  "schema_version": "BVL-F8-ORQUESTACION-CANDIDATO-v1",
+  "project": "bvl-analytics-2026",
+  "region": "southamerica-west1",
+  "status": "CANDIDATO_NO_AUTORIZADO",
+  "execution_authorized": false,
+  "publication_authorized": false,
+  "automatic_retries": 0,
+  "required_context": [
+    "run_id",
+    "attempt_id",
+    "dataset",
+    "ingestion_date",
+    "quality_authorization_ref"
+  ],
+  "initial_scope": {
+    "dataset": "smv/cotizaciones",
+    "silver_product": "mercado_diario/cotizaciones"
+  },
+  "stages": [
+    "BRONZE_QUALITY",
+    "SILVER_DATAPROC",
+    "SILVER_QUALITY",
+    "GOLD_DATAPROC",
+    "GOLD_QUALITY",
+    "BIGQUERY_INCREMENTAL",
+    "FINAL_RECONCILIATION"
+  ],
+  "silver_transitions": {
+    "SIN_CAMBIOS": "FINALIZAR_SIN_CAMBIOS",
+    "STAGING_VALIDADO_NO_PUBLICADO": "SILVER_QUALITY",
+    "BLOQUEADO_CORRECCIONES": "DETENER",
+    "FALLO": "DETENER"
+  },
+  "gold_supported_products": [
+    "mercado_valor_diario",
+    "actividad_sab_diaria",
+    "empresa_trimestre"
+  ],
+  "gold_processing_scope": "SOLO_PRODUCTOS_AFECTADOS_Y_AUTORIZADOS",
+  "security": {
+    "signed_quality_required": true,
+    "generation_verification_required": true,
+    "sha256_verification_required": true,
+    "audit_create_only": true,
+    "unknown_state_blocks_execution": true,
+    "delete_allowed": false,
+    "final_truncate_allowed": false,
+    "application_can_authorize": false
+  },
+  "historical_bigquery_initialization_required": true
+}

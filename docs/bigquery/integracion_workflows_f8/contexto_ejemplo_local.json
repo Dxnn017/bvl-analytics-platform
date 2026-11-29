@@ -1,0 +1,7 @@
+{
+  "run_id": "test-551-workflows",
+  "attempt_id": "attempt-001",
+  "dataset": "smv/cotizaciones",
+  "ingestion_date": "2026-11-28",
+  "quality_authorization_ref": "SYNTHETIC_TEST_ONLY"
+}

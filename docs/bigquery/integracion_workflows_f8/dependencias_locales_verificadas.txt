@@ -1,0 +1,6 @@
+python==3.11.2
+pyspark==3.5.1
+pyarrow==18.1.0
+sqlite3: biblioteca estandar
+Runtime Dataproc candidato: 2.2
+Compatibilidad cloud integral: pendiente

@@ -1,0 +1,24 @@
+{
+  "project": "bvl-analytics-2026",
+  "region": "southamerica-west1",
+  "runtime_candidate": "2.2",
+  "workflow_candidate": "bvl-incremental-f8",
+  "service_accounts": {
+    "orchestrator": "sa-bvl-orchestrator@bvl-analytics-2026.iam.gserviceaccount.com",
+    "silver": "sa-bvl-silver@bvl-analytics-2026.iam.gserviceaccount.com",
+    "gold": "sa-bvl-gold@bvl-analytics-2026.iam.gserviceaccount.com",
+    "quality": "sa-bvl-quality@bvl-analytics-2026.iam.gserviceaccount.com",
+    "bigquery": "sa-bvl-bigquery@bvl-analytics-2026.iam.gserviceaccount.com"
+  },
+  "buckets": {
+    "bronze": "bvl26-bronze-7f3a9c",
+    "silver": "bvl26-silver-7f3a9c",
+    "gold": "bvl26-gold-7f3a9c",
+    "control": "bvl26-control-7f3a9c"
+  },
+  "silver_candidate_commit": "25c0f2f6a06490c31a8175fb14d64cc94cdb8d26",
+  "quality_authorization_required": true,
+  "automatic_retries": 0,
+  "execution_authorized": false,
+  "publication_authorized": false
+}

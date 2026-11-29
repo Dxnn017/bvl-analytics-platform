@@ -1,0 +1,20 @@
+test_01_sin_cambios (__main__.ContractTests.test_01_sin_cambios) ... ok
+test_02_staging_sin_quality (__main__.ContractTests.test_02_staging_sin_quality) ... ok
+test_03_correcciones (__main__.ContractTests.test_03_correcciones) ... ok
+test_04_fallo (__main__.ContractTests.test_04_fallo) ... ok
+test_05_desconocido (__main__.ContractTests.test_05_desconocido) ... ok
+test_06_historico_pendiente (__main__.ContractTests.test_06_historico_pendiente) ... ok
+test_07_gold_candidato (__main__.ContractTests.test_07_gold_candidato) ... ok
+test_08_ejecucion_bloqueada (__main__.ContractTests.test_08_ejecucion_bloqueada) ... ok
+test_09_publicacion_bloqueada (__main__.ContractTests.test_09_publicacion_bloqueada) ... ok
+test_10_sin_reintentos (__main__.ContractTests.test_10_sin_reintentos) ... ok
+test_11_quality_obligatoria (__main__.ContractTests.test_11_quality_obligatoria) ... ok
+test_12_aplicacion_no_autoriza (__main__.ContractTests.test_12_aplicacion_no_autoriza) ... ok
+test_13_delete_prohibido (__main__.ContractTests.test_13_delete_prohibido) ... ok
+test_14_truncate_prohibido (__main__.ContractTests.test_14_truncate_prohibido) ... ok
+test_15_productos_gold (__main__.ContractTests.test_15_productos_gold) ... ok
+
+----------------------------------------------------------------------
+Ran 15 tests in 0.001s
+
+OK

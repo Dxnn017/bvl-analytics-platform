@@ -1,0 +1,91 @@
+{
+  "automatic_retries": 0,
+  "central_tests_repeated": false,
+  "central_workflow_modified": false,
+  "cloud_execution_authorized": false,
+  "execution_authorized": false,
+  "gold_modified": false,
+  "historical_bigquery_initialization_required": true,
+  "initial_scope": {
+    "dataset": "smv/cotizaciones",
+    "silver_product": "mercado_diario/cotizaciones"
+  },
+  "local_transition_tests": {
+    "candidate": "CANDIDATO_GOLD_NO_EJECUTADO",
+    "historical_pending": "ESPERAR_INICIALIZACION_BIGQUERY",
+    "quality_pending": "ESPERAR_QUALITY",
+    "unknown": "DETENER_ESTADO_DESCONOCIDO"
+  },
+  "owned_integration_stages": [
+    "GOLD_DATAPROC",
+    "BIGQUERY_INCREMENTAL",
+    "FINAL_RECONCILIATION"
+  ],
+  "parent_contract": {
+    "package_sha256": "8aecd76990f6cc3b96b728acf21849bb9884f3f6e4837540577cf1f842f54ba7",
+    "schema_version": "BVL-F8-ORQUESTACION-CANDIDATO-v1",
+    "sha256": "48adcc17467fdd7264cbf3f44148d56b68ecefcdea2da8834a12f58a4bb8227b"
+  },
+  "proposed_stage_output": {
+    "affected_products": "array",
+    "attempt_id": "string",
+    "dataset": "string",
+    "error_code": "string_or_null",
+    "evidence_refs": "array",
+    "execution_authorized": false,
+    "publication_authorized": false,
+    "run_id": "string",
+    "schema_version": "string",
+    "stage": "string",
+    "status": "string"
+  },
+  "publication_authorized": false,
+  "required_context": [
+    "run_id",
+    "attempt_id",
+    "dataset",
+    "ingestion_date",
+    "quality_authorization_ref"
+  ],
+  "schema_version": "BVL-F8-GOLD-BIGQUERY-INTERFACE-CANDIDATE-v1",
+  "security": {
+    "application_can_authorize": false,
+    "audit_create_only": true,
+    "delete_allowed": false,
+    "final_truncate_allowed": false,
+    "generation_verification_required": true,
+    "sha256_verification_required": true,
+    "signed_quality_required": true,
+    "unknown_state_blocks_execution": true
+  },
+  "silver_transitions": {
+    "BLOQUEADO_CORRECCIONES": "DETENER",
+    "FALLO": "DETENER",
+    "SIN_CAMBIOS": "FINALIZAR_SIN_CAMBIOS",
+    "STAGING_VALIDADO_NO_PUBLICADO": "SILVER_QUALITY"
+  },
+  "stage_dependencies": {
+    "BIGQUERY_INCREMENTAL": [
+      "GOLD_QUALITY",
+      "HISTORICAL_BIGQUERY_INITIALIZED"
+    ],
+    "FINAL_RECONCILIATION": [
+      "BIGQUERY_INCREMENTAL"
+    ],
+    "GOLD_DATAPROC": [
+      "SILVER_QUALITY"
+    ]
+  },
+  "status": "CANDIDATE_NOT_AUTHORIZED",
+  "supported_products": [
+    "actividad_sab_diaria",
+    "empresa_trimestre",
+    "mercado_valor_diario"
+  ],
+  "workflow_demo_mapping": {
+    "BLOQUEADO_CORRECCIONES": "BLOQUEADO_CORRECCIONES",
+    "FALLO": "FALLO",
+    "SIN_CAMBIOS": "SIN_CAMBIOS",
+    "STAGING_VALIDADO_NO_PUBLICADO": "QUALITY_SILVER_PENDIENTE"
+  }
+}
