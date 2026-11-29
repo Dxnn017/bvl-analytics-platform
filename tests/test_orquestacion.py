@@ -368,6 +368,55 @@ def test_resultado_silver_lee_el_recibo_oficial():
     assert r["estado"] == "STAGING_VALIDADO_NO_PUBLICADO" and r["conteos"] == {"nuevas": 56, "sin_cambio": 0}
 
 
+# ------------------------------------------------------------------ reanudación sin duplicar
+
+def test_reanudacion_estado_bronze_antes_y_despues_de_la_aprobacion():
+    gcs = GCS()
+    ref, _, _ = landing(gcs)
+    run = PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], ahora=AHORA)["run_id"]
+    assert P.estado_bronze(gcs, run_id=run)["estado"] == "BRONZE_PENDIENTE_QUALITY"
+    PR.emitir_manifest_oficial(gcs, run_id=run, politica=politica(gcs), verificador=VERIFICADOR)
+    e = P.estado_bronze(gcs, run_id=run)
+    assert e["estado"] == "BRONZE_COMPLETADO" and e["quality_approved"] is True and e["manifest"]["sha256"]
+    assert P.estado_bronze(gcs, run_id="smv-cotizaciones-20261201-0000000000-20261201T100000Z")["estado"] == "SIN_BRONZE"
+
+
+def test_reanudar_reutiliza_el_ultimo_recibo_silver():
+    gcs, run = GCS(), "smv-cotizaciones-20261201-abcdef1234-20261201T100000Z"
+    assert P.ultimo_intento_silver(gcs, run_id=run)["estado"] == "SIN_INTENTOS"
+    base = f"audit/silver/cotizaciones/run_id={run}/"
+    gcs.poner(CONTROL, base + "attempt_id=silver-bvl-20261201T090000Z/failure.json", {"estado": "FALLO"})
+    gcs.poner(CONTROL, base + "attempt_id=silver-bvl-20261201T100000Z/result.json",
+              {"estado": "STAGING_VALIDADO_NO_PUBLICADO", "reporte_incremental": {"nuevas": 56}})
+    r = P.ultimo_intento_silver(gcs, run_id=run)
+    assert r["estado"] == "STAGING_VALIDADO_NO_PUBLICADO" and r["attempt_id"] == "silver-bvl-20261201T100000Z"
+    assert r["intentos"] == 2 and r["conteos"] == {"nuevas": 56}
+
+
+def test_reanudar_gold_sin_intento_acepta_el_del_resultado_final_con_reglas_estrictas():
+    gcs = GCS()
+    gcs.poner(CONTROL, f"audit/gold/run_id={GOLD['run_id']}/resultado_run.json", GOLD)
+    r = P.verificar_resultado_gold(gcs, run_id=GOLD["run_id"], attempt_id=None, etiquetas=ETIQ)
+    assert r["estado"] == "VERIFICADO" and r["attempt_id"] == GOLD["attempt_id"]
+    gcs.poner(CONTROL, f"audit/gold/run_id={GOLD['run_id']}/resultado_run.json", dict(GOLD, attempt_id="ml-bvl-x", bigquery_committed="true"))
+    r = P.verificar_resultado_gold(gcs, run_id=GOLD["run_id"], attempt_id=None, etiquetas=ETIQ)
+    assert r["estado"] == "NO_VERIFICADO" and "attempt_id" in r["motivo"] and "bigquery_committed" in r["motivo"]
+
+
+def test_verificador_quality_se_conecta_por_variable_de_entorno(monkeypatch):
+    from scripts.orquestacion import servicio
+    monkeypatch.delenv("VERIFICADOR_QUALITY", raising=False)
+    assert servicio.verificador_quality() is None                                    # sin configurar: nada se aprueba solo
+    monkeypatch.setenv("VERIFICADOR_QUALITY", "tests.test_orquestacion:verificador_de_prueba")
+    v = servicio.verificador_quality()
+    assert v(b"{}", FIRMA_OK, {}) is True and v(b"{}", b"otra", {}) is False
+    assert servicio.salud()["verificador_quality_configurado"] is True
+
+
+def verificador_de_prueba(raw, firma, doc):
+    return firma == FIRMA_OK
+
+
 # ------------------------------------------------------------------ seguimiento en la web
 
 def _seguimiento(gcs):

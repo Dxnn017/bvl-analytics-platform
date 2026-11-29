@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import App from "../App";
 import { diasHabiles, ffecha, fnum, fpct, ts } from "../format";
 import fx from "./fixtures.json";
+import { construirVelas } from "../components/Velas";
 
 const SALUD = { ok: true, env: "local", lecturas: "local", ingesta_habilitada: true, dataset_gold: "bvl-analytics-2026.gold_analytics", workflow: "orquestador_local" };
 const fila = (nemonico, fecha, precio_cierre, retorno_diario_pct, volatilidad_20d_pct) =>
@@ -82,6 +83,24 @@ describe("formato", () => {
     expect(ffecha("2024-07-02", { larga: true })).toBe("mar 02 jul 2024");
     expect(diasHabiles("2024-06-28", "2024-07-02").map((t) => new Date(t).getUTCDay())).toEqual([5, 1, 2]);
     expect(ts("2024-01-01")).toBe(Date.UTC(2024, 0, 1));
+  });
+});
+
+describe("velas japonesas", () => {
+  const d = (fecha, o, h, l, c, monto = 100) => ({ fecha, precio_apertura: o, precio_maximo: h, precio_minimo: l, precio_cierre: c, monto_negociado: monto });
+  const filas = [d("2024-07-01", 10, 11, 9, 10.5), d("2024-07-02", 10.5, 12, 10, 11.8), d("2024-07-03", 11.8, 11.9, 10.8, 11),
+    d("2024-07-08", 11, 11.5, 10.2, 10.4), { fecha: "2024-07-09", precio_cierre: 10.6 }];
+  it("arma velas diarias con dirección, variación y descarta días sin OHLC completo", () => {
+    const v = construirVelas(filas, "D");
+    expect(v).toHaveLength(4);
+    expect(v.map((x) => x.sube)).toEqual([true, true, false, false]);
+    expect(v[1].var).toBeCloseTo(((11.8 - 10.5) / 10.5) * 100, 6);
+    expect(v[0].rango).toEqual([9, 11]);
+  });
+  it("agrupa por semana: apertura del primer día, cierre del último, máximo y mínimo, monto sumado", () => {
+    const [s1, s2] = construirVelas(filas, "S");
+    expect([s1.o, s1.h, s1.l, s1.c, s1.monto, s1.sesiones]).toEqual([10, 12, 9, 11, 300, 3]);
+    expect([s2.fecha, s2.sesiones]).toEqual(["2024-07-08", 1]);
   });
 });
 

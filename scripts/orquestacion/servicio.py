@@ -97,8 +97,18 @@ def etiquetas_gold():
             for t in ("mercado_valor_diario", "actividad_sab_diaria", "empresa_trimestre")}
 
 
+@app.get("/estado-bronze")
+def estado_bronze(run_id: str):
+    return P.estado_bronze(storage(), run_id=run_id)
+
+
+@app.get("/ultimo-intento-silver")
+def ultimo_intento_silver(run_id: str):
+    return P.ultimo_intento_silver(storage(), run_id=run_id)
+
+
 @app.get("/verificar-gold")
-def verificar_gold(run_id: str, attempt_id: str):
+def verificar_gold(run_id: str, attempt_id: str | None = None):
     return P.verificar_resultado_gold(storage(), run_id=run_id, attempt_id=attempt_id, etiquetas=etiquetas_gold(),
                                       plantilla=os.getenv("GOLD_RESULT_URI_TEMPLATE", P.GOLD_PLANTILLA))
 
@@ -109,12 +119,23 @@ def autorizacion_ml(run_id: str, attempt_id: str):
 
 
 def verificador_quality():
-    """Verificador de la firma de la política recurrente. Lo provee y ratifica Quality (p. ej. sobre
-    f8_quality_verifier / KMS). Mientras no esté configurado, ningún lote se aprueba automáticamente."""
-    return None
+    """Verificador de la firma de la política recurrente, provisto y ratificado por Quality (p. ej. sobre
+    f8_quality_verifier / KMS). Se conecta SIN tocar este código con la variable
+    VERIFICADOR_QUALITY = "paquete.modulo:funcion", donde funcion(politica_bytes, firma_bytes, politica_dict) -> bool
+    devuelve True solo si la firma es válida. Sin la variable, ningún lote se aprueba automáticamente."""
+    ruta = os.getenv("VERIFICADOR_QUALITY", "").strip()
+    if not ruta:
+        return None
+    import importlib
+    modulo, _, funcion = ruta.partition(":")
+    verificar = getattr(importlib.import_module(modulo), funcion or "verificar")
+    return lambda raw, firma, doc: verificar(raw, firma, doc) is True
 
 
 @app.get("/salud")
 def salud():
     return dict(ok=True, politica_configurada=bool(os.getenv("POLITICA_QUALITY_REF")),
-                release_configurado=bool(os.getenv("RELEASE_SILVER_REF")))
+                verificador_quality_configurado=bool(os.getenv("VERIFICADOR_QUALITY")),
+                release_configurado=bool(os.getenv("RELEASE_SILVER_REF")),
+                recibo_silver_configurado=bool(os.getenv("SILVER_PUBLICACION_URI_TEMPLATE")),
+                promocion_automatica_habilitada=bool(os.getenv("POLITICA_QUALITY_REF") and os.getenv("VERIFICADOR_QUALITY")))

@@ -176,7 +176,35 @@ GOLD_PLANTILLA = f"gs://{CONTROL}/audit/gold/run_id={{run_id}}/resultado_run.jso
 GOLD_EXIGIDOS = ("quality_verified", "bigquery_committed", "reconciliation_verified", "visible_as_production")
 
 
-def verificar_resultado_gold(client, *, run_id: str, attempt_id: str, etiquetas: dict, plantilla: str = GOLD_PLANTILLA) -> dict:
+def estado_bronze(client, *, run_id: str) -> dict:
+    """Para reanudar: ¿Quality ya aprobó el Bronze de este run (existe el manifest oficial)?"""
+    dataset = dataset_de(run_id)
+    base = f"manifests/bronze/{dataset}/run_id={run_id}/"
+    man = _existe(client, CONTROL, base + "manifest.json")
+    if man is not None:
+        return dict(estado="BRONZE_COMPLETADO", run_id=run_id, quality_approved=True, manifest=man)
+    cand = _existe(client, CONTROL, base + "candidate.json")
+    return dict(estado="BRONZE_PENDIENTE_QUALITY" if cand else "SIN_BRONZE", run_id=run_id, quality_approved=False, candidato=cand)
+
+
+def ultimo_intento_silver(client, *, run_id: str) -> dict:
+    """Último recibo Silver del run (cualquier intento), para NO repetir Silver al reanudar.
+    result.json prevalece sobre failure.json del mismo intento; entre intentos, el de mayor generación."""
+    base = f"audit/silver/cotizaciones/run_id={run_id}/"
+    intentos = sorted({b.name[len(base):].split("/", 1)[0].removeprefix("attempt_id=")
+                       for b in client.list_blobs(CONTROL, prefix=base) if b.name[len(base):].startswith("attempt_id=")})
+    recibos = []
+    for att in intentos:
+        r = resultado_silver(client, run_id=run_id, attempt_id=att)
+        if r["estado"] != "SIN_RECIBO":
+            recibos.append(dict(r, attempt_id=att))
+    if not recibos:
+        return dict(estado="SIN_INTENTOS", run_id=run_id)
+    ultimo = max(recibos, key=lambda x: int(x["recibo"]["generation"]))
+    return dict(ultimo, run_id=run_id, intentos=len(recibos))
+
+
+def verificar_resultado_gold(client, *, run_id: str, attempt_id: str | None, etiquetas: dict, plantilla: str = GOLD_PLANTILLA) -> dict:
     """Resultado FINAL de Gold leído del archivo create-only (no del valor que devuelva el workflow:
     caller_supplied_status_trusted=false). Exige status PUBLISHED, run_id y attempt_id exactos, booleanos
     `is True` y que la versión aplicada coincida con la etiqueta version_gold vigente de las tablas."""
@@ -185,8 +213,12 @@ def verificar_resultado_gold(client, *, run_id: str, attempt_id: str, etiquetas:
         return dict(estado="PENDIENTE", motivo="Sin resultado final de Gold para este run_id.")
     rep = doc.get("report", doc)
     aplicada = rep.get("applied_gold_version")
+    # Sin attempt_id (reanudación): se acepta el intento que declara el resultado final create-only,
+    # siempre que sea un intento Gold; el resto de las reglas no cambia.
+    attempt_ok = rep.get("attempt_id") == attempt_id if attempt_id else str(rep.get("attempt_id", "")).startswith("gold-")
+    attempt_id = attempt_id or rep.get("attempt_id")
     fallas = [m for ok, m in ((rep.get("run_id") == run_id, "run_id distinto"),
-                              (rep.get("attempt_id") == attempt_id, "attempt_id distinto"),
+                              (attempt_ok, "attempt_id distinto"),
                               (rep.get("status") == "PUBLISHED", "status no es PUBLISHED")) if not ok]
     fallas += [f"{k} no es true" for k in GOLD_EXIGIDOS if rep.get(k) is not True]
     mercado = etiquetas.get("mercado_valor_diario")

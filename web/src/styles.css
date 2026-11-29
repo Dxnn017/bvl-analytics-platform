@@ -436,3 +436,8 @@ body::before { display: none; }
 .chip-sel[aria-pressed="true"] { background: var(--accent-soft); }
 .chip-sel:disabled { opacity: .45; cursor: not-allowed; }
 .chip-sel .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+/* Velas japonesas: encabezado OHLC de la vela activa */
+.velas-ohlc { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; font-size: 13px; color: var(--ink2); }
+.velas-ohlc b { font-variant-numeric: tabular-nums; }
+.velas-ohlc > b:first-child { color: var(--ink); font-size: 14px; }

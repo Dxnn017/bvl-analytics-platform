@@ -7,13 +7,14 @@ import {
 import { runsGuardados, useApi } from "../api";
 import { ffecha, fnum, fsigno, ts } from "../format";
 import { useT } from "../theme";
+import Velas from "../components/Velas";
 import { Aviso, DateField, Intro, Kpi, Lectura, Panel, Select, Skeleton, TooltipCaja } from "../components/ui";
 
 // Vista de valor de negocio: indicadores Gold (mercado_valor_diario + actividad_sab_diaria) servidos
 // por GET /api/indicadores/mercado. No requiere modelo ML. Los cálculos viven en el backend.
 
 const PERIODOS = [30, 90, 180, 365];
-const INDICADORES = ["Precio", "Rango", "Retorno", "Volatilidad"];
+const INDICADORES = ["Velas", "Precio", "Retorno", "Volatilidad"];
 const MONEDAS_FILTRO = { "": "Todas las monedas", SOLES: "Soles (PEN)", DOLARES: "Dólares (USD)", SIN_MONEDA: "Sin moneda informada" };
 const MONEDA = { SIN_MONEDA: "Sin moneda informada" };
 const MIN_DIAS = 10;
@@ -45,20 +46,6 @@ function Grafico({ T, filas, indicador, moneda }) {
           {tip("precio_cierre", `Cierre (${moneda})`, (v) => fnum(v))}
           <Area dataKey="precio_cierre" name="Precio de cierre" stroke={T.price} strokeWidth={2} fill="url(#relleno-mercado)"
             connectNulls={false} dot={false} activeDot={{ r: 5, stroke: T.surface, strokeWidth: 2 }} isAnimationActive={false} />
-        </>}
-        {indicador === "Rango" && <>
-          <YAxis width={64} domain={["auto", "auto"]} tickFormatter={(v) => fnum(v, 2)} tickLine={false} axisLine={false} />
-          <Tooltip cursor={cursor(T)} content={({ active, payload }) => {
-            const p = payload?.[0]?.payload;
-            if (!active || !p) return null;
-            return <TooltipCaja titulo={ffecha(p.fecha, { larga: true })} filas={[["Apertura", fnum(p.precio_apertura)], ["Máximo", fnum(p.precio_maximo)],
-              ["Mínimo", fnum(p.precio_minimo)], ["Cierre", fnum(p.precio_cierre)], ["Cierre anterior", fnum(p.precio_anterior)],
-              ["Variación", p.variacion_precio == null ? "—" : fsigno(p.variacion_precio)], ["Rango intradía", p.rango_intradia_pct == null ? "—" : `${fnum(p.rango_intradia_pct)} %`]]} />;
-          }} />
-          <Bar dataKey={(d) => (d.precio_minimo != null && d.precio_maximo != null ? [d.precio_minimo, d.precio_maximo] : null)} name="Mínimo–máximo"
-            fill={T.barMuted} stroke={T.muted} strokeWidth={1} maxBarSize={8} isAnimationActive={false} />
-          <Line dataKey="precio_cierre" name="Cierre" stroke={T.price} strokeWidth={2} dot={{ r: 2.5, fill: T.price, stroke: T.surface }} isAnimationActive={false} />
-          <Line dataKey="precio_apertura" name="Apertura" stroke="none" dot={{ r: 3, fill: T.surface, stroke: T.line2, strokeWidth: 1.5 }} isAnimationActive={false} />
         </>}
         {indicador === "Retorno" && <>
           <YAxis width={64} tickFormatter={(v) => `${fnum(v, 1)} %`} tickLine={false} axisLine={false} />
@@ -103,7 +90,7 @@ export default function Mercado({ rev, nav, setNav }) {
   const T = useT();
   const reducir = useReducedMotion();
   const [dias, setDias] = useState(90);
-  const [indicador, setIndicador] = useState("Precio");
+  const [indicador, setIndicador] = useState("Velas");
   const [todos, setTodos] = useState(false);
   const runs = runsGuardados();
   const runId = nav.run_id ?? "";
@@ -184,11 +171,11 @@ export default function Mercado({ rev, nav, setNav }) {
         </div>}>
         {filas.length ? (
           <motion.div key={`${nemonico}-${indicador}`} initial={reducir ? false : { opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}>
+            {indicador === "Velas" ? <Velas filas={filas} moneda={unidad} nemonico={nemonico} /> : <>
             <p className="chart-sub">{indicador === "Precio" ? "Precio de cierre observado; los días sin cotización quedan sin línea."
-              : indicador === "Rango" ? "Barra = mínimo a máximo del día; línea = cierre; círculo = apertura (columnas de Gold)."
-                : indicador === "Retorno" ? "Retorno diario de Gold (%), sobre el cierre anterior del mismo valor."
-                  : "Volatilidad móvil de 20 días calendario (%), la misma ventana del pipeline ML."}</p>
-            <Grafico T={T} filas={filas} indicador={indicador} moneda={unidad} />
+              : indicador === "Retorno" ? "Retorno diario de Gold (%), sobre el cierre anterior del mismo valor."
+                : "Volatilidad móvil de 20 días calendario (%), la misma ventana del pipeline ML."}</p>
+            <Grafico T={T} filas={filas} indicador={indicador} moneda={unidad} /></>}
           </motion.div>
         ) : <p className="dim">Sin filas para este valor en el periodo.</p>}
         {filas.length > 0 && <details className="interpretacion" style={{ marginTop: 8 }}><summary>Últimas sesiones de {nemonico}</summary>

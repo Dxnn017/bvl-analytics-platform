@@ -6,7 +6,10 @@ Arranque: `powershell -ExecutionPolicy Bypass -File .\demo.ps1` → http://local
 ## 1. Datos reales de Gold en BigQuery (2 min) — pestaña **Mercado**
 - Chip **BIGQUERY** arriba: todo sale de `gold_analytics` (110 199 filas, versión `v01-gold-v3-…`).
 - KPIs del último día (valores al alza/baja, mayor alza, mayor baja, mayor volatilidad).
-- Elegir un valor líquido (VOLCABC1, FERREYC1) → botones **Precio · Rango · Retorno · Volatilidad**.
+- Elegir un valor líquido (VOLCABC1, FERREYC1) → **velas japonesas** con las columnas OHLC de Gold: cada vela es
+  un día (o semana/mes con **D · S · M**); hueca = cerró al alza, rellena = a la baja; mechas = máximo y mínimo.
+  Pasar el cursor muestra Apertura/Alto/Bajo/Cierre/Variación; línea punteada = último cierre; media de 20
+  sesiones = tendencia; panel inferior = monto negociado. Luego **Precio · Retorno · Volatilidad**.
 - Filtro de **moneda** y rango de fechas libre. Montos nunca se suman entre monedas.
 
 ## 2. Analítica (2 min) — pestaña **Analítica**
@@ -30,8 +33,11 @@ Arranque: `powershell -ExecutionPolicy Bypass -File .\demo.ps1` → http://local
 - **Seguimiento**: ciclo Validado → Recibido → Procesado → Publicado, conteos de Silver (nuevas,
   corregidas, sin cambio) y de Gold, versión publicada. «Publicado» solo con confirmación de BigQuery.
 - Al publicarse, la web se refresca sola y Mercado muestra el **antes vs. después** del `run_id`.
-- Si el despliegue GCP aún no está listo: mostrar la validación y explicar el flujo con el diagrama de
-  la guía de integración; no presentar datos no publicados como disponibles.
+- Si el despliegue GCP aún no está listo: mostrar la validación con los datos reales y, para la
+  automatización, abrir la demo local del recorrido completo (datos SINTÉTICOS, aparte de la web real):
+  `powershell -ExecutionPolicy Bypass -File .\demo_e2e.ps1` → http://localhost:8090, subir
+  `outputs\tmp\demo_e2e\cotizaciones_demo.json` → en ~25 s Seguimiento muestra Bronze, Silver, Quality, Gold y
+  ML en OK y Mercado el antes vs. después (2 filas nuevas). Aclarar que es la simulación local del workflow.
 
 ## Preguntas frecuentes
 - ¿Se reentrena al abrir la web? No: las vistas solo leen; el modelo corre en el pipeline.

@@ -61,15 +61,18 @@ Gold: `GOLD_WORKFLOW=bvl-gold-incremental-f8` y `GOLD_RESULT_URI_TEMPLATE=gs://b
    por uri + generación + SHA en `POLITICA_QUALITY_REF` (`uri, generation, sha256, signature_uri,
    signature_generation, signature_sha256`): `{schema_version, estado: "APROBADA", emitida_por, version, datasets,
    vigente_desde_utc, vigente_hasta_utc, max_bytes_por_lote, max_registros_por_lote}`, más el **verificador** de la
-   firma (`verificador_quality()` en `scripts/orquestacion/servicio.py`, hoy `None` a propósito). Sin ambos, el
-   lote queda como candidato Bronze.
+   firma, que Quality conecta sin tocar código con `VERIFICADOR_QUALITY=paquete.modulo:funcion`
+   (`funcion(politica_bytes, firma_bytes, politica_dict) -> bool`, p. ej. sobre `f8_quality_verifier`/KMS). Sin ambos,
+   el lote queda como candidato Bronze; `GET /salud` del servicio informa `promocion_automatica_habilitada`.
    Recibo de publicación Silver (`SILVER_PUBLICACION_URI_TEMPLATE`): `{run_id, publicado: true, silver_version}`.
    Autorización ML: `authorizations/ml/run_id=/attempt_id=/authorization.json|.sig`.
 2. **Quality — solicitud de autorización**: `requests/recurrent/silver/cotizaciones/run_id=/attempt_id=/request.json`;
    Quality responde con `authorizations/.../authorization.json|.sig` y `events/approved/f8/supervised/silver/.../execution_context.json` (rutas del run real).
 3. **Daniela — convención de run_id** (`<fuente>-<fecha_lote>-<sha10>-<UTC>Z`, observada en el run real) y
    ruta Bronze `…/cotizaciones_<origen>_<YYYYMMDD>.json`.
-4. **Quality/Daniela — señal de Silver publicado** (`SILVER_PUBLICADO_URI_TEMPLATE`, con `{run_id}`).
+4. **Quality — autenticidad del recibo de publicación Silver** (`SILVER_PUBLICACION_URI_TEMPLATE`, con `{run_id}`):
+   quién lo escribe, con qué cuenta y si va firmado. El orquestador ya exige `run_id` exacto, `publicado: true`
+   y versión = la vigente en el registro, fijado por generación + SHA.
 5. **Piero — contrato de `GOLD_WORKFLOW`**: recibe `{run_id, attempt_id, silver_recibo}` y deja
    `resultado_run.json` (esquema de `demo_incremental`) en `GOLD_RESULT_URI_TEMPLATE`.
 
@@ -80,19 +83,34 @@ Gold: `GOLD_WORKFLOW=bvl-gold-incremental-f8` y `GOLD_RESULT_URI_TEMPLATE=gs://b
 gcloud run deploy bvl-orquestacion --source . --region southamerica-west1 --no-allow-unauthenticated \
   --service-account sa-bvl-orchestrator@bvl-analytics-2026.iam.gserviceaccount.com \
   --command uvicorn --args scripts.orquestacion.servicio:app,--host,0.0.0.0,--port,8080 \
-  --set-env-vars "^|^POLITICA_QUALITY_REF={...}|RELEASE_SILVER_REF={...}"
+  --set-env-vars "^|^POLITICA_QUALITY_REF={...}|VERIFICADOR_QUALITY=<modulo:funcion>|RELEASE_SILVER_REF={...}|SILVER_PUBLICACION_URI_TEMPLATE=gs://bvl26-control-7f3a9c/<ruta>/run_id={run_id}/<recibo>.json|GOLD_RESULT_URI_TEMPLATE=gs://bvl26-control-7f3a9c/audit/gold/run_id={run_id}/resultado_run.json"
 
 # Workflow
 gcloud workflows deploy bvl-ingesta-e2e --location southamerica-west1 --source workflows/bvl_ingesta_e2e.yaml \
   --service-account sa-bvl-orchestrator@bvl-analytics-2026.iam.gserviceaccount.com \
-  --set-env-vars ORQUESTADOR_URL=https://<url-bvl-orquestacion>,MAX_ESPERA_QUALITY=120,GOLD_WORKFLOW=<wf-piero>,SILVER_PUBLICADO_URI_TEMPLATE=<…{run_id}…>,ML_MAIN_URI=<…/riesgo_main.py>,ML_PY_FILES=<…/bvl_ml.zip>,ML_MODEL_URI=<modelo>,ML_MODEL_VERSION=rf-bvl-gold-v3,ENABLE_FINAL_GOLD_WRITE=false
+  --set-env-vars ORQUESTADOR_URL=https://<url-bvl-orquestacion>,MAX_ESPERA_QUALITY=120,GOLD_WORKFLOW=bvl-gold-incremental-f8,ML_MAIN_URI=<…/riesgo_main.py>,ML_PY_FILES=<…/bvl_ml.zip>,ML_MODEL_URI=<modelo>,ML_MODEL_VERSION=rf-bvl-gold-v3
 
 # Disparo automático al llegar un lote al landing
 gcloud eventarc triggers create bvl-landing-cotizaciones --location southamerica-west1 \
   --event-filters type=google.cloud.storage.object.v1.finalized --event-filters bucket=bvl26-bronze-7f3a9c \
   --destination-workflow bvl-ingesta-e2e --destination-workflow-location southamerica-west1 \
   --service-account sa-bvl-orchestrator@bvl-analytics-2026.iam.gserviceaccount.com
+
+# Reanudación automática: cuando Quality crea el manifest Bronze oficial, el mismo workflow retoma ese run
+gcloud eventarc triggers create bvl-bronze-aprobado --location southamerica-west1 \
+  --event-filters type=google.cloud.storage.object.v1.finalized --event-filters bucket=bvl26-control-7f3a9c \
+  --destination-workflow bvl-ingesta-e2e --destination-workflow-location southamerica-west1 \
+  --service-account sa-bvl-orchestrator@bvl-analytics-2026.iam.gserviceaccount.com
+
+# Reanudación manual de un run (idempotente: no repite Bronze, Silver con recibo ni Gold verificado)
+gcloud workflows run bvl-ingesta-e2e --location southamerica-west1 --data '{"run_id":"<run_id>"}'
 ```
+
+**Reanudación (v3).** El workflow acepta tres entradas: lote nuevo en el landing, manifest Bronze oficial recién
+creado (reanuda solo) o `{run_id}` manual. Desde `reanudar` todo es idempotente: Bronze no se re-promueve; si ya
+hay un recibo Silver `STAGING_VALIDADO_NO_PUBLICADO` se reutiliza su intento, `SIN_CAMBIOS`/`BLOQUEADO`/`FALLO`
+terminan sin reintentar (conciliación de Quality); si ya existe el resultado final de Gold verificado, Gold no se
+vuelve a ejecutar. Las esperas de Quality devuelven `reanudable: true`.
 
 Permisos de `sa-bvl-orchestrator`: leer `landing/` y crear en `bvl26-bronze-7f3a9c/<fuente>/run_id=*`;
 crear en `bvl26-control-7f3a9c/{manifests/bronze,index/landing,requests}/` y leer `audit/`, `authorizations/`,

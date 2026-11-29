@@ -48,7 +48,10 @@ predice ni escribe en Silver/Gold.
 powershell -ExecutionPolicy Bypass -File .\demo.ps1          # http://localhost:8081
 ```
 
-Compila la web si cambió, genera la primera vez las predicciones ML locales sobre Gold real
+Recorrido automático completo en local (datos sintéticos, puerto 8090, aparte de la web real):
+`powershell -ExecutionPolicy Bypass -File .\demo_e2e.ps1` y subir `outputs\tmp\demo_e2e\cotizaciones_demo.json`.
+
+`demo.ps1` compila la web si cambió, genera la primera vez las predicciones ML locales sobre Gold real
 (`python -m backend.ml_local`), precarga la caché y abre el navegador. Equivale a:
 
 ```powershell
