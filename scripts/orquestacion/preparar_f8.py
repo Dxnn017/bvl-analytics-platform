@@ -241,10 +241,39 @@ def ultimo_intento_silver(client, *, run_id: str) -> dict:
     return dict(ultimo, run_id=run_id, intentos=len(recibos))
 
 
+GOLD_PRODUCTOS = ("mercado_valor_diario", "actividad_sab_diaria", "empresa_trimestre")
+
+
+def _fallas_etiquetas(rep: dict, aplicada, etiquetas: dict) -> list:
+    """Las TRES etiquetas version_gold deben coincidir con lo que declara el resultado final de Gold.
+    Regla de Gold T22 (versiones_esperadas/verificar_etiquetas de Piero): solo el producto del lote
+    (`product`, hoy mercado_valor_diario) recibe la versión aplicada; los otros dos conservan
+    `previous_gold_version`. Si el resultado declara versiones por producto (applied_versions o
+    candidate_versions), se exigen exactamente esas."""
+    producto = rep.get("product") or "mercado_valor_diario"
+    if producto not in GOLD_PRODUCTOS:
+        return [f"producto Gold desconocido: {producto}"]
+    if not isinstance(aplicada, str) or not aplicada:
+        return ["sin applied_gold_version"]
+    declaradas = rep.get("applied_versions") or rep.get("candidate_versions")
+    if isinstance(declaradas, dict):
+        esperado = {p: declaradas.get(p) for p in GOLD_PRODUCTOS}
+        if esperado[producto] != aplicada:
+            return [f"applied_gold_version no coincide con la versión declarada para {producto}"]
+    else:
+        anterior = rep.get("previous_gold_version")
+        if not isinstance(anterior, str) or not anterior:
+            return ["sin previous_gold_version ni versiones por producto para verificar las tres etiquetas"]
+        esperado = {p: (aplicada if p == producto else anterior) for p in GOLD_PRODUCTOS}
+    return [f"etiqueta version_gold de {p} = {etiquetas.get(p)!r}, se esperaba {v!r}"
+            for p, v in esperado.items() if etiquetas.get(p) != v]
+
+
 def verificar_resultado_gold(client, *, run_id: str, attempt_id: str | None, etiquetas: dict, plantilla: str = GOLD_PLANTILLA) -> dict:
     """Resultado FINAL de Gold leído del archivo create-only (no del valor que devuelva el workflow:
     caller_supplied_status_trusted=false). Exige status PUBLISHED, run_id y attempt_id exactos, booleanos
-    `is True` y que la versión aplicada coincida con la etiqueta version_gold vigente de las tablas."""
+    `is True` y que las etiquetas version_gold de los TRES productos coincidan con el resultado
+    (_fallas_etiquetas)."""
     doc, ref = _pinned_json(client, plantilla.replace("{run_id}", run_id))
     if doc is None:
         return dict(estado="PENDIENTE", motivo="Sin resultado final de Gold para este run_id.")
@@ -258,9 +287,7 @@ def verificar_resultado_gold(client, *, run_id: str, attempt_id: str | None, eti
                               (attempt_ok, "attempt_id distinto"),
                               (rep.get("status") == "PUBLISHED", "status no es PUBLISHED")) if not ok]
     fallas += [f"{k} no es true" for k in GOLD_EXIGIDOS if rep.get(k) is not True]
-    mercado = etiquetas.get("mercado_valor_diario")
-    if aplicada is None or aplicada != mercado:
-        fallas.append("la versión aplicada no coincide con la etiqueta version_gold vigente")
+    fallas += _fallas_etiquetas(rep, aplicada, etiquetas)
     if fallas:
         return dict(estado="NO_VERIFICADO", motivo="; ".join(fallas), resultado=ref)
     return dict(estado="VERIFICADO", run_id=run_id, attempt_id=attempt_id, applied_gold_version=aplicada,

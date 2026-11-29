@@ -340,6 +340,7 @@ def test_publicacion_silver_se_verifica_no_solo_su_existencia():
 GOLD = dict(run_id="smv-cotizaciones-20261201-abcdef1234-20261201T100000Z", attempt_id="gold-bvl-20261201T100000Z",
             status="PUBLISHED", quality_verified=True, bigquery_committed=True, reconciliation_verified=True,
             visible_as_production=True, applied_gold_version="v02-gold-incremental", ml_execution_allowed=True,
+            product="mercado_valor_diario", previous_gold_version="v01",
             metrics=dict(inserted=56, updated=0, unchanged=83130, deleted=0))
 ETIQ = {"mercado_valor_diario": "v02-gold-incremental", "actividad_sab_diaria": "v01", "empresa_trimestre": "v01"}
 
@@ -348,7 +349,16 @@ ETIQ = {"mercado_valor_diario": "v02-gold-incremental", "actividad_sab_diaria": 
                                            (dict(attempt_id="gold-bvl-otro"), "attempt_id"), (dict(run_id="otro"), "run_id"),
                                            (dict(reconciliation_verified="true"), "reconciliation_verified"),
                                            (dict(visible_as_production=1), "visible_as_production"),
-                                           (dict(applied_gold_version="v03"), "etiqueta")])
+                                           (dict(applied_gold_version="v03"), "mercado_valor_diario"),
+                                           (dict(previous_gold_version="v00"), "actividad_sab_diaria"),
+                                           (dict(previous_gold_version=None), "previous_gold_version"),
+                                           (dict(product="otra_tabla"), "desconocido"),
+                                           (dict(candidate_versions={"mercado_valor_diario": "v02-gold-incremental",
+                                                                     "actividad_sab_diaria": "v01", "empresa_trimestre": "v09"}),
+                                            "empresa_trimestre"),
+                                           (dict(previous_gold_version=None,
+                                                 candidate_versions={"mercado_valor_diario": "v02-gold-incremental",
+                                                                     "actividad_sab_diaria": "v01", "empresa_trimestre": "v01"}), None)])
 def test_resultado_gold_se_verifica_estrictamente_desde_el_archivo_final(cambio, motivo):
     gcs = GCS()
     gcs.poner(CONTROL, f"audit/gold/run_id={GOLD['run_id']}/resultado_run.json", dict(GOLD, **cambio))

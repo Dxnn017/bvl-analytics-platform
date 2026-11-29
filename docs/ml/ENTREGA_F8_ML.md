@@ -41,7 +41,12 @@ Destino: `gs://bvl26-gold-7f3a9c/ml/codigo/commit=<commit>/` (lo sube quien teng
 Archivo: `config/contrato_gold_ml_v1.json`. Lo propone ML y lo deben ratificar Piero y Quality.
 
 1. **Puerta Gold.** El orquestador lee el `resultado_run.json` final de Gold, fijado por generación y SHA.
-   - Exige `PUBLISHED`, `run_id` exacto, los 4 booleanos `is True` y `applied_gold_version` igual a la etiqueta `version_gold`.
+   - Exige `PUBLISHED`, `run_id` exacto y los 4 booleanos `is True`.
+   - Verifica las etiquetas `version_gold` de **los tres** productos con la regla de Gold T22 (`versiones_esperadas` de Piero):
+     - `mercado_valor_diario` debe tener `applied_gold_version`;
+     - `actividad_sab_diaria` y `empresa_trimestre` deben conservar `previous_gold_version`;
+     - si el resultado declara versiones por producto, se exigen exactamente esas.
+     Las tres tablas **no** comparten la versión aplicada.
    - El resultado de Gold publica `ml_execution_allowed=false` y `ml_requires_separate_authorization=true`, así que esa
      bandera **no** es la puerta: ML exige la autorización separada (punto 2).
 2. **Autorización ML.**
@@ -141,7 +146,7 @@ los roles de despliegue (ver `docs/despliegue/CLOUD_RUN_BACKEND.md`).
 
 ## 7. Evidencias
 
-- `docs/evidencias/pytest.txt`: 133 pruebas pasan. Cubren orquestación, reanudación, solicitud y autorización ML,
+- `docs/evidencias/pytest.txt`: 138 pruebas pasan. Cubren orquestación, reanudación, solicitud y autorización ML,
   F8, analítica, ML local y backend, más el rechazo de autorizaciones y recibos sin firma o con contenido incorrecto.
 - `docs/evidencias/ml_scoring_gold_real.json` y `.txt`: modo incremental (`--load-model`) sobre la copia de Gold real.
   - Reproduce F1 ALTO 0,6276.

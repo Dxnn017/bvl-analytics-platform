@@ -16,9 +16,14 @@
       "visible_as_production"
     ],
     "run_id": "exacto",
-    "applied_gold_version_igual_a_label": "version_gold de mercado_valor_diario, actividad_sab_diaria y empresa_trimestre",
     "ml_execution_allowed": "Gold lo publica en false: NO es la puerta del ML",
-    "ml_requires_separate_authorization": true
+    "ml_requires_separate_authorization": true,
+    "etiquetas_version_gold_tres_productos": {
+      "regla": "igual que verificar_etiquetas/versiones_esperadas de Gold T22: el producto del lote (report.product, hoy mercado_valor_diario) lleva applied_gold_version; actividad_sab_diaria y empresa_trimestre conservan previous_gold_version",
+      "si_el_resultado_declara_versiones_por_producto": "applied_versions o candidate_versions: se exigen exactamente esas en las tres tablas",
+      "las_tres_no_comparten_version": true,
+      "a_confirmar_con": "Piero"
+    }
   },
   "autorizacion_ml": {
     "solicitud": "gs://bvl26-control-7f3a9c/requests/recurrent/ml/run_id={run_id}/attempt_id={ml_attempt_id}/request.json (create-only, la escribe el orquestador)",
