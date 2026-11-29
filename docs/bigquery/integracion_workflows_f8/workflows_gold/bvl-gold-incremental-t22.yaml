@@ -1,0 +1,214 @@
+main:
+  params: [args]
+  steps:
+    - inicializar:
+        assign:
+          - project: "bvl-analytics-2026"
+          - region: "southamerica-west1"
+          - enabled: ${sys.get_env("GOLD_REMOTE_ENABLED", "false")}
+          - run_id: ${sys.get_env("GOLD_RUN_ID", "")}
+          - attempt_id: ${sys.get_env("GOLD_ATTEMPT_ID", "")}
+          - image: ${sys.get_env("GOLD_EXECUTOR_IMAGE", "")}
+          - gold_sa: "sa-bvl-gold@bvl-analytics-2026.iam.gserviceaccount.com"
+          - bq_sa: "sa-bvl-bigquery@bvl-analytics-2026.iam.gserviceaccount.com"
+          - jobs:
+              exclusion: ${sys.get_env("JOB_EXCLUSION", "")}
+              bigquery: ${sys.get_env("JOB_BIGQUERY", "")}
+              transferir: ${sys.get_env("JOB_TRANSFERIR", "")}
+              registro: ${sys.get_env("JOB_REGISTRO", "")}
+              etiquetas: ${sys.get_env("JOB_ETIQUETAS", "")}
+              reconciliar: ${sys.get_env("JOB_RECONCILIAR", "")}
+
+    - validar_activacion:
+        switch:
+          - condition: ${enabled != "true"}
+            next: bloqueado
+
+    - validar_entrada:
+        switch:
+          - condition: ${get_type(args) != "map"}
+            next: invalido
+
+    - validar_contexto:
+        switch:
+          - condition: ${run_id == "" or attempt_id == ""}
+            next: bloqueado
+          - condition: ${map.get(args, "run_id") != run_id}
+            next: invalido
+          - condition: ${map.get(args, "attempt_id") != attempt_id}
+            next: invalido
+          - condition: ${map.get(args, "stage") == null}
+            next: invalido
+
+    - identificar_etapa:
+        assign:
+          - stage: ${args.stage}
+
+    - validar_etapa:
+        switch:
+          - condition: ${not(stage in jobs)}
+            next: invalido
+
+    - identificar_job:
+        assign:
+          - job: ${jobs[stage]}
+          - expected_sa: ${gold_sa}
+          - polls: 0
+
+    - identidad_etapa:
+        switch:
+          - condition: ${stage in ["bigquery", "etiquetas", "reconciliar"]}
+            assign:
+              - expected_sa: ${bq_sa}
+
+    - validar_configuracion:
+        switch:
+          - condition: ${job == "" or image == ""}
+            next: bloqueado
+          - condition: ${not(text.match_regex(job, "^[a-z][a-z0-9-]{0,62}$"))}
+            next: invalido
+          - condition: ${not(text.match_regex(image, "@sha256:[a-f0-9]{64}$"))}
+            next: bloqueado
+
+    - construir_ruta:
+        assign:
+          - resource: ${"projects/" + project + "/locations/" + region + "/jobs/" + job}
+          - url: ${"https://run.googleapis.com/v2/" + resource}
+
+    - verificar_job:
+        try:
+          call: http.get
+          args:
+            url: ${url}
+            auth:
+              type: OAuth2
+            timeout: 30
+          result: configuracion
+        except:
+          as: e
+          steps:
+            - fallo_verificacion:
+                next: recuperar
+
+    - verificar_identidad_job:
+        switch:
+          - condition: ${configuracion.body.template.template.serviceAccount != expected_sa}
+            next: bloqueado
+          - condition: ${len(configuracion.body.template.template.containers) != 1}
+            next: bloqueado
+          - condition: ${configuracion.body.template.template.containers[0].image != image}
+            next: bloqueado
+          - condition: ${default(map.get(configuracion.body.template, "taskCount"), 1) != 1}
+            next: bloqueado
+          - condition: ${map.get(configuracion.body.template.template, "maxRetries") != 0}
+            next: bloqueado
+          - condition: ${default(map.get(configuracion.body, "executionCount"), 0) != 0}
+            next: recuperar
+
+    - verificar_etag:
+        switch:
+          - condition: ${map.get(configuracion.body, "etag") == null}
+            next: bloqueado
+
+    - ejecutar_job:
+        try:
+          call: http.post
+          args:
+            url: '${url + ":run"}'
+            auth:
+              type: OAuth2
+            timeout: 30
+            body:
+              etag: ${configuracion.body.etag}
+          result: submitted
+        except:
+          as: e
+          steps:
+            - fallo_envio:
+                next: recuperar
+
+    - verificar_operacion:
+        switch:
+          - condition: ${map.get(submitted.body, "name") == null}
+            next: recuperar
+
+    - guardar_operacion:
+        assign:
+          - operation: ${submitted.body.name}
+          - resultado: ${submitted.body}
+
+    - revisar_estado:
+        switch:
+          - condition: ${map.get(resultado, "done") == true}
+            next: revisar_resultado
+          - condition: ${polls >= 120}
+            next: recuperar
+
+    - esperar:
+        call: sys.sleep
+        args:
+          seconds: 30
+
+    - consultar_operacion:
+        try:
+          call: http.get
+          args:
+            url: ${"https://run.googleapis.com/v2/" + operation}
+            auth:
+              type: OAuth2
+            timeout: 30
+          result: respuesta
+        except:
+          as: e
+          steps:
+            - fallo_consulta:
+                next: recuperar
+
+    - actualizar_estado:
+        assign:
+          - resultado: ${respuesta.body}
+          - polls: ${polls + 1}
+        next: revisar_estado
+
+    - revisar_resultado:
+        switch:
+          - condition: ${map.get(resultado, "error") != null}
+            next: recuperar
+          - condition: ${map.get(resultado, "response") == null}
+            next: recuperar
+
+    - etapa_finalizada:
+        return:
+          status: "JOB_COMPLETED_PENDING_EVIDENCE"
+          run_id: ${run_id}
+          attempt_id: ${attempt_id}
+          stage: ${stage}
+          operation: ${operation}
+          automatic_retry: false
+          automatic_release: false
+          official_result_published: false
+          visible_as_production: false
+          ml_execution_allowed: false
+
+    - bloqueado:
+        return:
+          status: "EJECUCION_NO_AUTORIZADA"
+          automatic_retry: false
+          visible_as_production: false
+          ml_execution_allowed: false
+
+    - invalido:
+        return:
+          status: "SOLICITUD_INVALIDA"
+          visible_as_production: false
+          ml_execution_allowed: false
+
+    - recuperar:
+        return:
+          status: "BLOCK_AND_RECOVER"
+          run_id: ${run_id}
+          attempt_id: ${attempt_id}
+          automatic_retry: false
+          automatic_release: false
+          visible_as_production: false
+          ml_execution_allowed: false

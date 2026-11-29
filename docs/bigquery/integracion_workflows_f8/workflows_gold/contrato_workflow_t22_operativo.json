@@ -1,0 +1,48 @@
+{
+  "schema_version": "BVL-T22-GOLD-REMOTE-WORKFLOW-v1",
+  "project": "bvl-analytics-2026",
+  "region": "southamerica-west1",
+  "workflow": "bvl-gold-incremental-t22",
+  "service_account": "sa-bvl-orchestrator@bvl-analytics-2026.iam.gserviceaccount.com",
+  "release_dataproc": "979d75c200d8f8f6e1d5356192c632f6c5997a24",
+  "deployment_authorized": false,
+  "execution_authorized": false,
+  "automatic_retries": 0,
+  "automatic_release": false,
+  "job_overrides_allowed": false,
+  "required_job_tasks": 1,
+  "required_job_max_retries": 0,
+  "required_image_digest": true,
+  "one_job_per_stage_and_attempt": true,
+  "persistent_execution_claim_required": true,
+  "signed_payload_required": true,
+  "environment": {
+    "GOLD_REMOTE_ENABLED": "false",
+    "GOLD_RUN_ID": null,
+    "GOLD_ATTEMPT_ID": null,
+    "GOLD_EXECUTOR_IMAGE": null,
+    "JOB_EXCLUSION": null,
+    "JOB_BIGQUERY": null,
+    "JOB_TRANSFERIR": null,
+    "JOB_REGISTRO": null,
+    "JOB_ETIQUETAS": null,
+    "JOB_RECONCILIAR": null
+  },
+  "sequence": [
+    "EXCLUSION",
+    "DATAPROC_AUTHORIZED_EXTERNAL",
+    "GOLD_QUALITY_EXTERNAL",
+    "BIGQUERY",
+    "TRANSFERIR",
+    "QUALITY_MANIFEST_RELEASE_EXTERNAL",
+    "REGISTRO",
+    "ETIQUETAS",
+    "RECONCILIAR",
+    "FINAL_RESULT_AUTHORIZATION"
+  ],
+  "excluded_products": [
+    "actividad_sab_diaria",
+    "empresa_trimestre"
+  ],
+  "ml_execution_allowed": false
+}
