@@ -60,7 +60,22 @@ def _ejecutar_secuencia_supervisada(
         if job is None:
             return _detener("load", "UNKNOWN")
 
-        carga = validar_resultado_carga(job)
+        from carga_bigquery_t21 import preparar_carga_directa
+        from validadores_bigquery_t22 import verificar_job_final
+
+        _, raw_carga = preparar_carga_directa(
+            parametros, referencia
+        )
+
+        verificar_job_final(
+            job, parametros, "load", raw_carga
+        )
+
+        carga = {
+            **validar_resultado_carga(job),
+            "job_id": carga["job_id"],
+            "configuration_verified": True,
+        }
 
     if carga["status"] != "LOAD_VERIFIED":
         return _detener("load", carga["status"])

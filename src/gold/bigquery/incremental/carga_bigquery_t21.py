@@ -203,7 +203,15 @@ def _presentar_carga_supervisada(
         if job is None:
             raise RuntimeError("JOB_INCIERTO")
 
-        return validar_resultado_carga(job)
+        from validadores_bigquery_t22 import verificar_job_final
+
+        verificar_job_final(job, parametros, "load", raw)
+
+        return {
+            **validar_resultado_carga(job),
+            "job_id": jid,
+            "configuration_verified": True,
+        }
 
     if estado["status"] in ("PENDING", "RUNNING"):
         return estado
