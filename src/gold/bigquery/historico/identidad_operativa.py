@@ -123,8 +123,19 @@ def validar_identidad_fuente(credenciales):
         identidad = respuesta.json()
 
     require(
+        isinstance(identidad, dict),
+        "Respuesta OAuth incompatible",
+    )
+
+    require(
+        isinstance(identidad.get("sub"), str)
+        and bool(identidad["sub"].strip()),
+        "Identificador OAuth sub invalido",
+    )
+
+    require(
         identidad.get("email")
-        == "pieroalexismendozasantos@gmail.com",
+        == OPERADOR_ACREDITADO,
         "Identidad OAuth distinta del operador autorizado",
     )
 
