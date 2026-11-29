@@ -1,0 +1,28 @@
+{
+  "schema_version": "BVL-BQ-HISTORICAL-WORKFLOWS-CANDIDATE-v1",
+  "status": "CANDIDATO_NO_RATIFICADO",
+  "project": "bvl-analytics-2026",
+  "region": "southamerica-west1",
+  "required_context": [
+    "batch_id",
+    "run_id",
+    "attempt_id",
+    "execution_scope_sha256"
+  ],
+  "state_actions": {
+    "WAITING_LOAD": "WAIT_SUPERVISED_REVIEW",
+    "WAITING_QUERY": "WAIT_SUPERVISED_REVIEW",
+    "LOCAL_SQL_VALIDATION_PLAN_NOT_AUTHORIZED": "WAIT_QUALITY_AUTHORIZATION",
+    "STAGING_RECONCILIATION_PENDING_QUALITY": "WAIT_QUALITY_REVIEW",
+    "STOP_RETAIN_LOCK_REVIEW": "STOP_RETAIN_LOCK_REVIEW",
+    "LOCAL_FINAL_INTEGRAL_PLAN_BLOCKED": "STOP_BEFORE_FINAL",
+    "LOCAL_RECOVERY_REVIEW_ONLY": "STOP_RETAIN_LOCK_REVIEW"
+  },
+  "unknown_state_action": "STOP_RETAIN_LOCK_REVIEW",
+  "automatic_retries": 0,
+  "automatic_submission": false,
+  "automatic_release": false,
+  "execution_authorized": false,
+  "publication_authorized": false,
+  "historical_initialization_verified": false
+}
