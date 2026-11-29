@@ -35,6 +35,19 @@ def preparar_ejecucion(
     if parametros["batch_id"] != contexto["batch_id"]:
         raise PermissionError("Batch incompatible")
 
+    if evento.get("project_id") != "bvl-analytics-2026":
+        raise PermissionError("Proyecto incompatible")
+
+    if evento.get("region") != "southamerica-west1":
+        raise PermissionError("Region incompatible")
+
+    for campo in ("execution_scope_sha256",):
+        if parametros[campo] != contexto[campo]:
+            raise PermissionError("Alcance incompatible")
+
+    if parametros["mercado_transfer_sha256"] != contexto["transfer_sha256"]:
+        raise PermissionError("Transferencia incompatible")
+
     seguridad = verificar_seguridad_bigquery(
         autorizacion_raw,
         firma,
@@ -318,6 +331,22 @@ def invocar_bigquery_supervisado(
             pem,
             contexto,
         )
+
+        from verificacion_operativa_t22 import (
+            preparar_configuracion_commit,
+        )
+
+        sql_commit, config_commit = preparar_configuracion_commit(
+            parametros, maximum_bytes_billed
+        )
+
+        raw_commit = config_commit.to_api_repr()
+        raw_commit["query"]["query"] = sql_commit
+
+        if configuracion_commit != raw_commit:
+            raise PermissionError(
+                "Configuracion de commit incompatible"
+            )
 
         configuraciones = construir_configuraciones(
             parametros,

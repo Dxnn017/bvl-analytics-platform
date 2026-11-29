@@ -36,13 +36,7 @@ SELECT
 """
 
 
-def verificar_commit_supervisado(
-    storage_cliente,
-    bigquery_cliente,
-    parametros,
-    verificar_autorizacion,
-    maximum_bytes_billed,
-):
+def preparar_configuracion_commit(parametros, maximum_bytes_billed):
     if type(maximum_bytes_billed) is not int:
         raise ValueError("Limite de facturacion invalido")
 
@@ -62,6 +56,20 @@ def verificar_commit_supervisado(
                 parametros["batch_id"],
             )
         ],
+    )
+
+    return sql, config
+
+
+def verificar_commit_supervisado(
+    storage_cliente,
+    bigquery_cliente,
+    parametros,
+    verificar_autorizacion,
+    maximum_bytes_billed,
+):
+    sql, config = preparar_configuracion_commit(
+        parametros, maximum_bytes_billed
     )
 
     operacion = "verify_commit"
