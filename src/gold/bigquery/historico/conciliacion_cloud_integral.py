@@ -22,6 +22,8 @@ from control_ejecucion_historica import (
     billing_total,
 )
 
+from cargas_historicas_rest import recuperar_carga, verificar_conteo
+
 from ejecutor_historico_candidato import (
     ROWS,
     PART,
@@ -401,7 +403,10 @@ class ConciliacionCloudIntegral:
                 "Job recuperado incompatible"
             )
 
-            cargas[producto] = job.to_api_repr()
+            config = staging['load_configs'][producto]
+            raw_carga = recuperar_carga(sesion, job, jid, config)
+            verificar_conteo(raw_carga, ROWS[producto], config, consultas.transferencia['inventory'])
+            cargas[producto] = raw_carga
 
         facturacion = (
             consultas.facturacion_conocida()
@@ -487,6 +492,12 @@ class ConciliacionCloudIntegral:
             "final_authorized":
                 False,
         }
+
+        if hasattr(sesion, '_raw_cont'):
+            from sesion_cloud_historica import sha
+            documento['continuity_authorization_sha256'] = sha(sesion._raw_cont)
+            documento['continuity_signature_sha256'] = sha(sesion._sig_cont)
+            documento['continuation_executor_commit'] = sesion.commit
 
         ruta = (
             sesion.journal

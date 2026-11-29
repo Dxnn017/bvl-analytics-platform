@@ -20,6 +20,7 @@ from adaptador_gcs_historico import GCSHistoricoCandidato, validar_ruta_lectura
 from orquestador_historico_local import preparar_contexto, planificar_staging, cargar_contratos_exactos
 from puente_transferencia_reserva import LOCK, canon, plan_transferencia
 from ejecutor_historico_candidato import ROWS
+from cargas_historicas_rest import recuperar_carga, verificar_conteo
 BATCH = 'bq_hist_20261128_067ad9ef'
 MATERIALIZACION_SHA = '5631ec62bbc80cc6460b1edb43dc1848b7156c9fa4437b962d61b678a2b9f6dd'
 INVENTARIO_SHA = '9b97eb4e131bbba7bd9980d32304c47c84f2116407e6243b4115cdac0b3ad21a'
@@ -225,10 +226,7 @@ class SesionHistorica:
             self.revalidar()
             job = self.bq.load_table_from_uri(plan['source_uris'], plan['staging'], job_id=jid, project=PROJECT, location=REGION, job_config=sdk_config, retry=None, timeout=60)
             accion = 'SUBMITTED'
-        raw = job.to_api_repr()
-        require(raw['jobReference'] == {'projectId': PROJECT, 'location': REGION, 'jobId': jid}, 'Identidad de job incompatible')
-        observado = raw['configuration']['load']
-        require(all((observado.get(k) == v for k, v in config['load'].items())), 'Configuracion remota incompatible')
+        raw = recuperar_carga(self, job, jid, config)
         if marcador.exists():
             require(json.loads(marcador.read_bytes()) == intencion, 'Intencion persistente incompatible')
         else:
@@ -237,7 +235,7 @@ class SesionHistorica:
         if estado != 'DONE':
             return {'action': accion, 'product': producto, 'job_id': jid, 'status': estado, 'confirmed': False}
         require(not raw['status'].get('errorResult') and (not raw['status'].get('errors')), 'Job fallido o con errores')
-        require(int(raw['statistics']['load']['outputRows']) == ROWS[producto], 'Conteo de carga incompatible')
+        verificar_conteo(raw, ROWS[producto], config, inventario)
         self.verificar_transferencia(transferencia)
         return {'action': accion, 'product': producto, 'job_id': jid, 'status': 'DONE', 'confirmed': True, 'job': raw, 'final_publication_authorized': False}
 
