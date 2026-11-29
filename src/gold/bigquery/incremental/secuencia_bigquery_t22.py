@@ -104,9 +104,22 @@ def _ejecutar_secuencia_supervisada(
         if job is None:
             return _detener(etapa, "UNKNOWN")
 
-        evidencia = validadores[etapa](
-            job, parametros
+        from validadores_bigquery_t22 import (
+            validar_consulta_final,
+            validar_merge_final,
         )
+
+        raw = config.to_api_repr()
+        raw["query"]["query"] = sql
+
+        if etapa == "merge":
+            evidencia = validar_merge_final(
+                job, parametros, raw
+            )
+        else:
+            evidencia = validar_consulta_final(
+                job, parametros, etapa, raw
+            )
 
         if not isinstance(evidencia, dict):
             raise RuntimeError("Evidencia incompatible")
