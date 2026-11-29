@@ -135,6 +135,14 @@ def verify_silver_and_quality(client, context, *, quality_verifier: Callable | N
     if result is not True and not (type(result) is dict and type(result.get('expires_at_utc')) is str
                                    and type(result.get('reservation_generation')) is str):
         raise PreclaimNoRatificado('QUALITY_F8_FIRMA_AUTORIZACION_NO_ACREDITADA')
+    # BVL es la entrada Bronze NUEVA; Silver vigente conserva origen SMV.
+    # Para BVL no aceptar un mero True o recibo sin la identidad firmada
+    # del dataset, que devuelve verify_f8_recurrent_authorization.
+    if c['dataset'] == 'bvl/cotizaciones':
+        if not (type(result) is dict and result.get('input_dataset') == c['dataset']
+                and type(result.get('expires_at_utc')) is str
+                and type(result.get('reservation_generation')) is str):
+            raise PreclaimNoRatificado('QUALITY_F8_BVL_SIN_ALCANCE_FIRMADO')
     expiry = result.get('expires_at_utc') if type(result) is dict else None
     return _Certificacion(tuple(inventory), s['version_uri'], c['stage_uri'], _TOKEN, expiry)
 

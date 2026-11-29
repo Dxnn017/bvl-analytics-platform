@@ -31,6 +31,7 @@ REF = {'uri','generation','sha256'}
 RELEASE = {'commit','manifest_uri','generation','sha256'}
 AUTH_REF = {'uri','generation','sha256','signature_uri','signature_generation','signature_sha256'}
 TRUST_FILENAME = 'f8_quality_trust_candidato.json'
+ALLOWED_INPUT_DATASETS = frozenset(('smv/cotizaciones', 'bvl/cotizaciones'))
 
 
 def load_quality_trust_pre_spark():
@@ -155,8 +156,13 @@ def verify_signed_claims(raw, signature, pem, context, *, trusted_pem_sha256=KMS
     need(0 < (end-start).total_seconds() <= 1800 and start <= moment < end,
          'Autorizacion Quality fuera de vigencia')
     s = obj(a['scope'], SCOPE, 'scope')
+    # El dataset del lote NUEVO debe aparecer en los bytes firmados; no es
+    # la procedencia del Silver histórico (que sigue siendo SMV).
+    input_dataset = context.get('dataset')
+    need(type(input_dataset) is str and input_dataset in ALLOWED_INPUT_DATASETS,
+         'Dataset recurrente fuera de alcance')
     for k, v in {
-        'project':'bvl-analytics-2026','region':'southamerica-west1','dataset':'smv/cotizaciones',
+        'project':'bvl-analytics-2026','region':'southamerica-west1','dataset':input_dataset,
         'service_account':'sa-bvl-silver@bvl-analytics-2026.iam.gserviceaccount.com',
         'run_id':context.get('run_id'),'attempt_id':context.get('attempt_id'),
         'event_id':context.get('event_id'),'ingestion_date':context.get('ingestion_date'),
@@ -243,6 +249,7 @@ def authorize_and_reserve(client, context, *, signed_raw, signature, pem, truste
                          now=now if now is not None else datetime.now(timezone.utc))
     return {
         'authorization_id': auth_id,
+        'input_dataset': claims['scope']['dataset'],
         'active_lock_uri': f'gs://{CONTROL}/{active}',
         'active_lock_generation': active_gen,
         'active_lock_sha256': digest,
