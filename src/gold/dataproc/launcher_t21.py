@@ -16,7 +16,7 @@ from ejecutor_incremental_t21 import (
 )
 from lectura_fisica_t21 import cargar_snapshot
 from persistencia_t21 import persistir_candidato
-from launcher_correctivo_supervisado import metadata_google
+from launcher_correctivo_supervisado import metadata_google, verificar_contexto_cloud
 from vinculacion_criptografica_f8 import leer_documento
 
 
@@ -141,9 +141,40 @@ def main():
     from pyspark.sql.types import StructType
     from zipfile import ZipFile
 
+    credenciales, contexto_cloud = verificar_contexto_cloud({
+        "batch_id": plan["dataproc_batch_id"],
+    })
+
     cliente = storage.Client(
-        project="bvl-analytics-2026"
+        project="bvl-analytics-2026",
+        credentials=credenciales,
     )
+
+    def verificar_reserva():
+        for campo in ("active_lock", "persistent_claim"):
+            ref = plan[campo]
+            raw_reserva = leer_ref(cliente, ref)
+
+            bucket, objeto = ref["uri"][5:].split("/", 1)
+
+            actual = cliente.bucket(bucket).blob(objeto)
+            actual.reload(retry=None)
+
+            exigir(
+                str(actual.generation) == str(ref["generation"]),
+                "Reserva o claim modificados: " + campo,
+            )
+
+            documento = leer_documento(raw_reserva)
+
+            exigir(
+                documento["run_id"] == plan["run_id"]
+                and documento["attempt_id"] == plan["attempt_id"],
+                "Reserva fuera del contexto: " + campo,
+            )
+
+    verificar_reserva()
+
 
     spark = SparkSession.builder.appName(
         "BVL-Gold-Incremental-T21"
@@ -227,6 +258,8 @@ def main():
                 resultado, indent=2, default=str
             ))
 
+
+            verificar_reserva()
 
             evidencia = persistir_candidato(
                 cliente, destino, plan, resultado
