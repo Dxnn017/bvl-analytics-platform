@@ -16,8 +16,7 @@ def huella_configuracion(configuracion):
 
 def construir_intencion(parametros, job_id, operacion, configuracion):
     if operacion not in (
-        "load", "merge", "precheck", "reconcile"
-    ):
+        "load", "merge", "precheck", "reconcile", "verify_commit"):
         raise ValueError("Operacion incompatible")
 
     tipo = "load" if operacion == "load" else "query"

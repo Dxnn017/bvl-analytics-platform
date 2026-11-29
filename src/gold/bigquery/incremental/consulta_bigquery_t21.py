@@ -21,8 +21,7 @@ def _presentar_consulta_supervisada(
     verificar_autorizacion_operativa,
 ):
     if operacion not in (
-        "precheck", "merge", "reconcile"
-    ):
+        "precheck", "merge", "reconcile", "verify_commit"):
         raise ValueError("Operacion incompatible")
 
     raw = config.to_api_repr()
