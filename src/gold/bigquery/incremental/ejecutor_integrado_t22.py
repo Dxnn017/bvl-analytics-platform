@@ -407,3 +407,111 @@ def invocar_bigquery_supervisado(
             "visible_as_production": False,
             "ml_execution_allowed": False,
         }
+
+
+from publicacion_definitiva_t22 import (
+    preparar_registro_definitivo,
+)
+
+from resultado_final_t22 import (
+    construir_resultado_candidato,
+    rutas_resultado,
+)
+
+from registro_gold_t22 import (
+    validar_transicion,
+    _persistir_registro_supervisado,
+)
+
+from publicacion_gold_t22 import (
+    _actualizar_etiqueta_supervisada,
+    _escribir_evidencia_candidata,
+)
+
+from secuencia_publicacion_t22 import (
+    _preparar_publicacion_supervisada,
+)
+
+
+def preparar_cierre_integrado(
+    parametros,
+    resultado_bigquery,
+    anterior,
+    manifest,
+    manifest_ref,
+    manifest_signature,
+    release_ref,
+    release_signature,
+    conteos,
+    controles,
+    versiones,
+    etiquetas,
+):
+    if resultado_bigquery.get("status") != (
+        "BIGQUERY_SEQUENCE_VALIDATED_CANDIDATE"
+    ):
+        raise PermissionError("BigQuery no reconciliado")
+
+    evidencias = resultado_bigquery["evidence"]
+
+    if set(evidencias) != {
+        "load", "precheck", "merge",
+        "reconcile", "commit",
+    }:
+        raise PermissionError("Evidencias incompletas")
+
+    if evidencias["commit"].get("status") != (
+        "COMMIT_EVIDENCE_VALIDATED"
+    ):
+        raise PermissionError("Commit no verificado")
+
+    registro = preparar_registro_definitivo(
+        anterior,
+        parametros,
+        manifest,
+        manifest_ref,
+        manifest_signature,
+        release_ref,
+        release_signature,
+    )
+
+    resultado = construir_resultado_candidato(
+        parametros,
+        conteos,
+        controles,
+        versiones,
+        etiquetas,
+    )
+
+    return {
+        "status": "FINAL_CLOSURE_CANDIDATE",
+        "run_id": parametros["run_id"],
+        "attempt_id": parametros["attempt_id"],
+        "batch_id": parametros["batch_id"],
+        "registry_candidate": registro,
+        "result_candidate": resultado,
+        "result_paths": rutas_resultado(parametros),
+        "required_pending_controls": [
+            "VERIFY_SIGNED_PUBLICATION_AUTHORIZATION",
+            "VERIFY_RUNTIME_IDENTITY",
+            "VERIFY_SIGNED_MANIFEST_AND_RELEASE",
+            "VERIFY_ACTIVE_LOCK_AND_CLAIM",
+            "VERIFY_PHYSICAL_PUBLICATION",
+            "VERIFY_REGISTRY_CAS",
+            "VERIFY_BIGQUERY_LABELS",
+            "PERSIST_SIGNED_FINAL_RESULT",
+        ],
+        "quality_verified": False,
+        "bigquery_committed": False,
+        "registry_updated": False,
+        "visible_as_production": False,
+        "ml_execution_allowed": False,
+        "automatic_retries": 0,
+        "automatic_release": False,
+    }
+
+
+def publicar_cierre_integrado(*args, **kwargs):
+    raise PermissionError(
+        "PENDING_VERIFIED_PUBLICATION_AUTHORIZATION"
+    )
