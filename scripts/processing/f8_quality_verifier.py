@@ -292,6 +292,14 @@ def verify_f8_recurrent_authorization(client, context, registry_raw, manifest_ra
     # Las firmas históricas prueban procedencia; NO autorizan una ejecución F8.
     # Verificar ambas antes de crear la reserva create-only.
     from f8_silver_provenance_v2 import verify_history
-    verify_history(client, context, registry_raw, manifest_raw, pem, trusted_sha=KMS_PEM_SHA256)
-    return authorize_and_reserve(client, context, signed_raw=signed_raw, signature=signature,
-                                 pem=pem, trusted_sha=KMS_PEM_SHA256)
+    provenance = verify_history(client, context, registry_raw, manifest_raw,
+                                pem, trusted_sha=KMS_PEM_SHA256)
+    result = authorize_and_reserve(client, context, signed_raw=signed_raw,
+                                   signature=signature, pem=pem,
+                                   trusted_sha=KMS_PEM_SHA256)
+    if provenance.get('mixed') is True:
+        # Solo tras verificacion de manifest + aprobacion firmados; para que
+        # preclaim no confunda la version mixta con la version SMV historica.
+        result['mixed_provenance_verified'] = True
+        result['silver_source_datasets'] = provenance['source_datasets']
+    return result

@@ -160,7 +160,8 @@ class FinalQualityBVL(unittest.TestCase):
                 self.assertIn('prevalidar_cotizaciones_lote.py',z.namelist())
                 self.assertIn('f8_quality_verifier.py',z.namelist())
                 manifest=json.loads(z.read('PACKAGE_MANIFEST.json'))
-                self.assertEqual(len(manifest['modules']),7)
+                self.assertEqual(len(manifest['modules']),8)
+                self.assertIn('f8_silver_mixed_contract.py',z.namelist())
                 for item in manifest['modules']:
                     self.assertEqual(hashlib.sha256(z.read(item['module'])).hexdigest(),item['sha256'])
 

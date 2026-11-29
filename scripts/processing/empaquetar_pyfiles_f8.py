@@ -24,6 +24,7 @@ REQUIRED = frozenset({
     'scripts/processing/f8_cotizaciones_workflows_contrato.py',
     'scripts/processing/f8_quality_verifier.py',
     'scripts/processing/f8_silver_provenance_v2.py',
+    'scripts/processing/f8_silver_mixed_contract.py',
 })
 
 

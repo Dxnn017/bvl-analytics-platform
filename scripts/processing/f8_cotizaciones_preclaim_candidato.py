@@ -58,13 +58,25 @@ def verify_silver_and_quality(client, context, *, quality_verifier: Callable | N
     registry = strict_document(reg_raw)
     manifest = strict_document(man_raw)
     must(type(registry) is dict and type(manifest) is dict, 'JSON de Silver invalido')
-    # Esquemas reales F6: registro version_id/version_prefix, manifest firmado.
+    # F6 preserva dataset SMV. Una version futura mixta usa identidad de
+    # PRODUCTO y procedencia explicita en ambos documentos firmados.
+    mixed = (registry.get('source_datasets') is not None or
+             manifest.get('source_datasets') is not None)
+    mixed_proof = None
+    if mixed:
+        try:
+            from f8_silver_mixed_contract import validate_published_mixed_pair
+        except ModuleNotFoundError:
+            from scripts.processing.f8_silver_mixed_contract import validate_published_mixed_pair
+        mixed_proof = validate_published_mixed_pair(registry, manifest)
     must(registry.get('schema_version') == 'BVL-SILVER-INTERNAL-REGISTRY-v1' and
          registry.get('status') == 'SILVER_CURRENT_INTERNAL' and
          registry.get('quality_approved') is True and
          registry.get('project_id') == 'bvl-analytics-2026' and
          registry.get('product') == 'mercado_diario/cotizaciones' and
-         registry.get('dataset') == 'smv/cotizaciones', 'Registro Silver no oficial')
+         registry.get('dataset') == ('mercado_diario/cotizaciones' if mixed
+                                      else 'smv/cotizaciones'),
+         'Registro Silver no oficial')
     for k, expected in {
         'version_id': s['version'], 'version_prefix': s['version_uri'],
         'manifest_uri': s['manifest_uri'],
@@ -81,7 +93,8 @@ def verify_silver_and_quality(client, context, *, quality_verifier: Callable | N
          manifest.get('version_id') == s['version'] and
          manifest.get('version_prefix') == s['version_uri'] and
          manifest.get('product') == 'mercado_diario/cotizaciones' and
-         manifest.get('dataset') == 'smv/cotizaciones' and
+         manifest.get('dataset') == ('mercado_diario/cotizaciones' if mixed
+                                      else 'smv/cotizaciones') and
          manifest.get('run_id') == registry.get('run_id') and
          manifest.get('attempt_id') == registry.get('attempt_id'),
          'Manifest Silver no coincide con registro oficial')
@@ -143,6 +156,15 @@ def verify_silver_and_quality(client, context, *, quality_verifier: Callable | N
                 and type(result.get('expires_at_utc')) is str
                 and type(result.get('reservation_generation')) is str):
             raise PreclaimNoRatificado('QUALITY_F8_BVL_SIN_ALCANCE_FIRMADO')
+    if mixed:
+        # El verificador firmado confirma que la versión PUBLICADA es mixta,
+        # además del alcance del lote nuevo; un True de pruebas no basta.
+        if not (type(result) is dict and
+                result.get('mixed_provenance_verified') is True and
+                result.get('silver_source_datasets') == mixed_proof['source_datasets'] and
+                type(result.get('reservation_generation')) is str and
+                type(result.get('expires_at_utc')) is str):
+            raise PreclaimNoRatificado('QUALITY_F8_VERSION_MIXTA_SIN_FIRMA_VERIFICADA')
     expiry = result.get('expires_at_utc') if type(result) is dict else None
     return _Certificacion(tuple(inventory), s['version_uri'], c['stage_uri'], _TOKEN, expiry)
 

@@ -48,6 +48,10 @@ def verify_history(client, context, registry_raw, manifest_raw, pem, *, trusted_
     """
     reg = strict_document(registry_raw)
     man = strict_document(manifest_raw)
+    if reg.get('source_datasets') is not None or man.get('source_datasets') is not None:
+        return _verify_mixed_signed_history(
+            client, context, registry_raw, manifest_raw, reg, man, pem,
+            trusted_sha=trusted_sha)
     s = context['silver']
     must(reg.get('schema_version') == REGISTRY_SCHEMA and
          reg.get('status') == 'SILVER_CURRENT_INTERNAL' and
@@ -119,3 +123,83 @@ def verify_history(client, context, registry_raw, manifest_raw, pem, *, trusted_
             'records_count':reg['records_count'], 'bytes_total':reg['bytes_total'],
             'manifest_signature_verified': True, 'approval_signature_verified': True,
             'historical_only': True, 'gold_consumption_allowed': False}
+
+
+
+def _verify_mixed_signed_history(client, context, registry_raw, manifest_raw,
+                                 reg, man, pem, *, trusted_sha):
+    """Verifica una futura versión mixta *ya firmada* por Quality.
+
+    T21 (CANDIDATO_LOCAL_VALIDADO_NO_PUBLICADO) NO cumple este contrato.
+    Los campos nuevos de la aprobación deben ratificarse ANTES de firmarlos.
+    """
+    try:
+        from f8_silver_mixed_contract import (validate_published_mixed_pair,
+                                              HISTORICAL_VERSION)
+    except ModuleNotFoundError:
+        from scripts.processing.f8_silver_mixed_contract import (
+            validate_published_mixed_pair, HISTORICAL_VERSION)
+    summary = validate_published_mixed_pair(reg, man)
+    s = context['silver']
+    must(reg.get('version_id') == s['version'] and
+         reg.get('version_prefix') == s['version_uri'] and
+         reg.get('manifest_uri') == s['manifest_uri'] and
+         str(reg.get('manifest_generation')) == str(s['manifest_generation']) and
+         reg.get('manifest_sha256') == s['manifest_sha256'],
+         'Version mixta no vinculada al contexto fijado')
+    must(reg.get('project_id') == 'bvl-analytics-2026' and
+         man.get('project_id') == reg['project_id'],
+         'Proyecto mixto fuera de alcance')
+    must(type(reg.get('manifest_signature')) is dict and
+         type(man.get('approval')) is dict and type(man.get('approval_signature')) is dict,
+         'Firmas mixtas ausentes')
+    msig = pinned_reference(client, reg['manifest_signature'], suffix='/manifest.sig')
+    verify_signature(manifest_raw, msig, pem, trusted_sha=trusted_sha)
+    appr_raw = pinned_reference(client, man['approval'], suffix='/approval.json')
+    asig = pinned_reference(client, man['approval_signature'], suffix='/approval.sig')
+    verify_signature(appr_raw, asig, pem, trusted_sha=trusted_sha)
+    approval = strict_document(appr_raw)
+    must(approval.get('schema_version') == APPROVAL_SCHEMA and
+         approval.get('status') == 'QUALITY_APPROVED_FOR_INTERNAL_SILVER' and
+         approval.get('quality_approved') is True and
+         approval.get('project_id') == reg['project_id'] and
+         approval.get('product') == reg['product'] and
+         approval.get('run_id') == reg['run_id'] and
+         approval.get('attempt_id') == reg['attempt_id'] and
+         approval.get('version_id') == reg['version_id'] and
+         approval.get('destination_prefix') == reg['version_prefix'] and
+         approval.get('source_datasets') == summary['source_datasets'] and
+         approval.get('rows_by_source') == summary['rows_by_source'] and
+         approval.get('previous_version_id') == HISTORICAL_VERSION and
+         approval.get('gold_consumption_allowed') is summary['gold_consumption_allowed'] and
+         approval.get('overwrite_allowed') is False and
+         approval.get('delete_allowed') is False and
+         approval.get('automatic_retry_allowed') is False,
+         'Aprobacion mixta no ratifica procedencia y consumo')
+    for k in ('source_registry','source_manifest','bronze_manifest'):
+        must(approval.get(k) == man.get(k), 'Aprobación mixta sin linaje: '+k)
+    for k in ('records_count','files_count','bytes_total'):
+        must(approval.get(k) == man.get(k), 'Aprobacion mixta difiere: '+k)
+    must(type(man.get('quality_report')) is dict and
+         approval.get('quality_report_sha256') == man['quality_report'].get('sha256'),
+         'Reporte Quality mixto no vinculado')
+    return dict(summary, manifest_signature_verified=True,
+                approval_signature_verified=True,
+                historical_only=False,
+                previous_version_id=HISTORICAL_VERSION)
+
+
+def require_gold_consumption(client, context, registry_raw, manifest_raw, pem, *, trusted_sha):
+    """Contrato de lectura Gold. Verifica firma antes de permitir consumir.
+
+    Quality debe ratificar explicitamente gold_consumption_allowed=True en
+    registro + manifest + aprobacion firmada. Nunca lee un candidato local.
+    """
+    summary = verify_history(client, context, registry_raw, manifest_raw,
+                             pem, trusted_sha=trusted_sha)
+    must(summary.get('mixed') is True and
+         summary.get('gold_consumption_allowed') is True and
+         summary.get('manifest_signature_verified') is True and
+         summary.get('approval_signature_verified') is True,
+         'Quality no ha autorizado consumo Gold de version mixta')
+    return summary
