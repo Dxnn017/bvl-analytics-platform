@@ -93,6 +93,77 @@ def validar_claves(datos, claves):
     )
 
 
+def alinear_cotizaciones_t21(anterior, vigente):
+
+    tipos_antes = dict(anterior.dtypes)
+    tipos_vigentes = dict(vigente.dtypes)
+
+    if tipos_antes == tipos_vigentes:
+        return anterior
+
+    adicionales = {
+        "fuente": "string",
+        "fecha_ingesta": "date",
+        "moneda": "string",
+        "descripcion_derivada": "boolean",
+        "fecha_registro_derivada": "boolean",
+    }
+
+    exigir(
+        set(tipos_vigentes) - set(tipos_antes)
+        == set(adicionales),
+        "Evolucion Silver no reconocida",
+    )
+
+    exigir(
+        all(tipos_vigentes.get(c) == t
+            for c, t in tipos_antes.items()),
+        "Tipos historicos modificados",
+    )
+
+    exigir(
+        all(tipos_vigentes[c] == t
+            for c, t in adicionales.items()),
+        "Tipos T21 incompatibles",
+    )
+
+    historico = vigente.filter(F.col("fuente") == "SMV")
+
+    validar_claves(
+        anterior, ["valor", "fecha_cotizacion"]
+    )
+
+    validar_claves(
+        vigente, ["valor", "fecha_cotizacion"]
+    )
+
+    exigir(
+        vigente.filter(
+            F.col("fuente").isNull()
+            | ~F.col("fuente").isin("SMV", "BVL")
+        ).limit(1).count() == 0,
+        "Procedencia Silver invalida",
+    )
+
+    columnas = anterior.columns
+
+    exigir(
+        anterior.select(*columnas)
+        .exceptAll(historico.select(*columnas))
+        .limit(1).count() == 0,
+        "Historico SMV eliminado o modificado",
+    )
+
+    exigir(
+        historico.select(*columnas)
+        .exceptAll(anterior.select(*columnas))
+        .limit(1).count() == 0,
+        "Historico SMV alterado",
+    )
+
+    return historico.select(*vigente.columns)
+
+
 def detectar_alcances(silver_antes, silver_vigente):
 
     exigir(
@@ -179,6 +250,13 @@ def construir_candidatas_gold(
     exigir(
         set(gold_base) == PRODUCTOS,
         "Gold base incompleto",
+    )
+
+    silver_antes = dict(silver_antes)
+
+    silver_antes["cotizaciones"] = alinear_cotizaciones_t21(
+        silver_antes["cotizaciones"],
+        silver_vigente["cotizaciones"],
     )
 
     alcance = detectar_alcances(

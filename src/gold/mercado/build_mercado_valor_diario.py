@@ -89,6 +89,34 @@ def construir_gold(cotizaciones, tc, embig, puente):
 
     # 1. Seleccion y estandarizacion de cotizaciones
 
+    # Normalizar campos numericos antes de calcular indicadores.
+    campos_numericos = (
+        "cierre_anterior",
+        "cierre_actual",
+        "apertura_actual",
+        "maxima_actual",
+        "minima_actual",
+        "promedio_actual",
+        "monto_negociado",
+    )
+
+    for campo in campos_numericos:
+        valor = F.col(campo)
+        convertido = F.expr(f"try_cast(`{campo}` as double)")
+
+        invalidos = cotizaciones.filter(
+            valor.isNotNull() & convertido.isNull()
+        ).limit(1).count()
+
+        if invalidos:
+            raise ValueError(
+                f"Valor numerico no convertible: {campo}"
+            )
+
+        cotizaciones = cotizaciones.withColumn(
+            campo, convertido
+        )
+
     mercado = cotizaciones.select(
         F.col("fecha_cotizacion").alias("fecha"),
         F.upper(F.trim(F.col("valor"))).alias("nemonico"),

@@ -70,9 +70,63 @@ def recalcular_mercado_valor(
         "left_anti",
     )
 
+    # Evitar promociones implicitas de tipos durante la union.
+    tipos_base = dict(gold_base.dtypes)
+    tipos_nuevos = dict(recalculados.dtypes)
+
+    for columna in columnas:
+        esperado = tipos_base[columna]
+        observado = tipos_nuevos[columna]
+
+        if esperado == observado:
+            continue
+
+        print(
+            f"CORRECTIVO_TIPO: {columna}: "
+            f"{observado} -> {esperado}",
+            flush=True,
+        )
+
+        def numerico(tipo):
+            return (
+                tipo in {
+                    "tinyint", "smallint", "int",
+                    "bigint", "float", "double"
+                }
+                or tipo.startswith("decimal(")
+            )
+
+        if not (numerico(esperado) and numerico(observado)):
+            raise ValueError(
+                f"Conversion no autorizada: {columna}: "
+                f"{observado} -> {esperado}"
+            )
+
+        valor = F.col(columna)
+        convertido = valor.cast(esperado)
+
+        perdida = recalculados.filter(
+            ~valor.eqNullSafe(convertido.cast(observado))
+        ).limit(1).count()
+
+        if perdida:
+            raise ValueError(
+                f"Conversion con perdida: {columna}"
+            )
+
+        recalculados = recalculados.withColumn(
+            columna, convertido
+        )
+
+    if dict(recalculados.dtypes) != tipos_base:
+        raise ValueError("Tipos Gold incompatibles antes de union")
+
     candidato = no_afectados.unionByName(
         recalculados.select(*columnas)
     )
+
+    if dict(candidato.dtypes) != tipos_base:
+        raise ValueError("Tipos Gold incompatibles despues de union")
 
     validar_clave(candidato, CLAVES, "Gold mercado candidato")
 
