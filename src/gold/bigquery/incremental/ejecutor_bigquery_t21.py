@@ -174,3 +174,60 @@ def registrar_intencion(ruta, documento):
         archivo.write(raw)
         archivo.flush()
         os.fsync(archivo.fileno())
+
+
+def preparar_job_persistente(
+    storage_cliente,
+    bigquery_cliente,
+    parametros,
+    operacion,
+    configuracion,
+):
+    from intencion_bigquery_gcs import (
+        verificar_intencion,
+        decidir_recuperacion,
+    )
+
+    from configuracion_job_t21 import (
+        construir_intencion,
+        verificar_job,
+    )
+
+    jid = job_id(parametros, operacion)
+
+    documento = construir_intencion(
+        parametros,
+        jid,
+        operacion,
+        configuracion,
+    )
+
+    referencia = verificar_intencion(
+        storage_cliente, documento
+    )
+
+    job = recuperar_job(bigquery_cliente, jid)
+
+    estado = decidir_recuperacion(job, referencia)
+
+    if estado == "NOT_SUBMITTED":
+        return {
+            "status": estado,
+            "job_id": jid,
+            "intent": documento,
+            "submission_authorized": False,
+            "configuration_verified": False,
+        }
+
+    verificacion = verificar_job(
+        job, documento, configuracion
+    )
+
+    return {
+        "status": estado,
+        "job_id": jid,
+        "intent_ref": referencia,
+        "configuration_verified": True,
+        "completed": verificacion["completed"],
+        "submission_authorized": False,
+    }
