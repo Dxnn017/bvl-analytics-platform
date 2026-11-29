@@ -91,6 +91,10 @@ def validar_alcance(documento, contexto):
         "transfer_sha256",
         "gold_approval_sha256",
         "jobs_configuration_sha256",
+        "reservation_authorization_sha256",
+        "claim_authorization_sha256",
+        "active_lock",
+        "persistent_claim",
     ):
         exigir(
             documento[campo] == contexto[campo],

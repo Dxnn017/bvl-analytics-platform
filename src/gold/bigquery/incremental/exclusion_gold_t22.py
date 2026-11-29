@@ -66,7 +66,8 @@ def verificar_exclusion(cliente, ref, documento):
 
 def _adquirir_exclusion_supervisada(
     cliente, contexto, autorizacion_sha256,
-    *, verificar_autorizacion_operativa
+    *, verificar_autorizacion_operativa,
+    claim_authorization_sha256=None
 ):
     plan = preparar_exclusion(contexto)
 
@@ -77,12 +78,22 @@ def _adquirir_exclusion_supervisada(
     ):
         raise ValueError("Hash invalido")
 
+    if (
+        not isinstance(claim_authorization_sha256, str)
+        or len(claim_authorization_sha256) != 64
+        or any(c not in "0123456789abcdef"
+               for c in claim_authorization_sha256)
+    ):
+        raise PermissionError("Autorizacion claim requerida")
+
     documento = {
         "schema_version": "BVL-GOLD-LOCK-CANDIDATE-v1",
         "run_id": contexto["run_id"],
         "attempt_id": contexto["attempt_id"],
         "batch_id": contexto["batch_id"],
         "authorization_sha256": autorizacion_sha256,
+        "claim_authorization_sha256":
+            claim_authorization_sha256,
         "created_at_utc": datetime.now(
             timezone.utc
         ).isoformat(),

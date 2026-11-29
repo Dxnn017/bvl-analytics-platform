@@ -70,6 +70,12 @@ def preparar_ejecucion(
         "authorization_sha256": seguridad[
             "authorization_sha256"
         ],
+        "reservation_authorization_sha256":
+            contexto["reservation_authorization_sha256"],
+        "claim_authorization_sha256":
+            contexto["claim_authorization_sha256"],
+        "active_lock": contexto["active_lock"],
+        "persistent_claim": contexto["persistent_claim"],
         "exclusion": exclusion,
         "bigquery_committed": False,
         "visible_as_production": False,
@@ -121,12 +127,25 @@ def verificar_exclusion_integrada(
 
     for campo in (
         "run_id", "attempt_id", "batch_id",
-        "authorization_sha256",
+        "claim_authorization_sha256",
     ):
         if not (
             lock[campo] == claim[campo] == preparacion[campo]
         ):
             raise PermissionError("Vinculacion incompatible")
+
+    if not (
+        lock["authorization_sha256"]
+        == claim["authorization_sha256"]
+        == preparacion["reservation_authorization_sha256"]
+    ):
+        raise PermissionError("Reserva no autorizada")
+
+    if (
+        refs["lock"] != preparacion["active_lock"]
+        or refs["claim"] != preparacion["persistent_claim"]
+    ):
+        raise PermissionError("Referencias no autorizadas")
 
     if refs["lock"]["uri"] != plan["active_lock_uri"]:
         raise PermissionError("Ruta lock incompatible")
