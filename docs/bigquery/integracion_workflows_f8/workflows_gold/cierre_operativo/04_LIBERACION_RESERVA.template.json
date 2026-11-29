@@ -1,0 +1,28 @@
+{
+  "schema_version": "BVL-T22-GOLD-LOCK-RELEASE-v1",
+  "project": "bvl-analytics-2026",
+  "region": "southamerica-west1",
+  "service_account": "sa-bvl-release@bvl-analytics-2026.iam.gserviceaccount.com",
+  "executor_commit": null,
+  "run_id": null,
+  "attempt_id": null,
+  "batch_id": null,
+  "authorization_id": null,
+  "not_before_utc": null,
+  "expires_at_utc": null,
+  "official_result": null,
+  "official_result_signature": null,
+  "active_lock": {
+    "uri": "gs://bvl26-control-7f3a9c/locks/recurrent/gold/mercado_valor_diario/active.json",
+    "generation": null,
+    "sha256": null,
+    "size_bytes": null
+  },
+  "persistent_claim": null,
+  "terminal_jobs_evidence": null,
+  "reconciliation_verified": false,
+  "release_authorized": false,
+  "claim_delete_allowed": false,
+  "automatic_retry": false,
+  "automatic_release": false
+}

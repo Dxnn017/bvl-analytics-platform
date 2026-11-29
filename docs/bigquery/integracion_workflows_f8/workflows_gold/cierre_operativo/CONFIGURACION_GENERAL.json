@@ -1,0 +1,24 @@
+{
+  "project": "bvl-analytics-2026",
+  "region": "southamerica-west1",
+  "executor_commit": "287d1c9fc19e0cea8078ce83ca7bb04af39a3b6d",
+  "bootstrap_sha256": "9a74d70e590ef704ac73d22d473df48839aa9fba3cba4185edbf611a1b648dc5",
+  "stages": [
+    "exclusion",
+    "bigquery",
+    "transferir",
+    "registro",
+    "etiquetas",
+    "reconciliar",
+    "persistir"
+  ],
+  "tasks": 1,
+  "parallelism": 1,
+  "max_retries": 0,
+  "timeout_seconds": 1800,
+  "overrides_allowed": false,
+  "deployment_authorized": false,
+  "signed_stage_input_required": true,
+  "persistent_stage_claim": true,
+  "execution_authorized": false
+}

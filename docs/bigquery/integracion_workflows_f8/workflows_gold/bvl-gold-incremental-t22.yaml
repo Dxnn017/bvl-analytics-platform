@@ -18,6 +18,7 @@ main:
               registro: ${sys.get_env("JOB_REGISTRO", "")}
               etiquetas: ${sys.get_env("JOB_ETIQUETAS", "")}
               reconciliar: ${sys.get_env("JOB_RECONCILIAR", "")}
+              persistir: ${sys.get_env("JOB_PERSISTIR", "")}
 
     - validar_activacion:
         switch:
@@ -57,7 +58,7 @@ main:
 
     - identidad_etapa:
         switch:
-          - condition: ${stage in ["bigquery", "etiquetas", "reconciliar"]}
+          - condition: ${stage in ["bigquery", "etiquetas", "reconciliar", "persistir"]}
             assign:
               - expected_sa: ${bq_sa}
 

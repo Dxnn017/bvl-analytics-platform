@@ -26,7 +26,8 @@
     "JOB_TRANSFERIR": null,
     "JOB_REGISTRO": null,
     "JOB_ETIQUETAS": null,
-    "JOB_RECONCILIAR": null
+    "JOB_RECONCILIAR": null,
+    "JOB_PERSISTIR": null
   },
   "sequence": [
     "EXCLUSION",
@@ -38,11 +39,15 @@
     "REGISTRO",
     "ETIQUETAS",
     "RECONCILIAR",
-    "FINAL_RESULT_AUTHORIZATION"
+    "FINAL_RESULT_AUTHORIZATION",
+    "PERSISTIR",
+    "FINAL_RESULT_VERIFICATION",
+    "AUTHORIZED_RELEASE_EXTERNAL"
   ],
   "excluded_products": [
     "actividad_sab_diaria",
     "empresa_trimestre"
   ],
-  "ml_execution_allowed": false
+  "ml_execution_allowed": false,
+  "required_job_count": 7
 }

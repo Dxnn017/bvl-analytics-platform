@@ -1,0 +1,54 @@
+{
+  "run_id": null,
+  "attempt_id": null,
+  "batch_id": null,
+  "executor_commit": null,
+  "all_jobs_terminal": false,
+  "no_active_operations": false,
+  "dataproc_terminal": false,
+  "bigquery_terminal": false,
+  "jobs": {
+    "exclusion": {
+      "terminal": false,
+      "successful": false,
+      "claim": null,
+      "receipt": null
+    },
+    "bigquery": {
+      "terminal": false,
+      "successful": false,
+      "claim": null,
+      "receipt": null
+    },
+    "transferir": {
+      "terminal": false,
+      "successful": false,
+      "claim": null,
+      "receipt": null
+    },
+    "registro": {
+      "terminal": false,
+      "successful": false,
+      "claim": null,
+      "receipt": null
+    },
+    "etiquetas": {
+      "terminal": false,
+      "successful": false,
+      "claim": null,
+      "receipt": null
+    },
+    "reconciliar": {
+      "terminal": false,
+      "successful": false,
+      "claim": null,
+      "receipt": null
+    },
+    "persistir": {
+      "terminal": false,
+      "successful": false,
+      "claim": null,
+      "receipt": null
+    }
+  }
+}

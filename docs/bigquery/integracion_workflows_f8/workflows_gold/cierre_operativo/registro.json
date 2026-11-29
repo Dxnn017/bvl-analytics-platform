@@ -1,0 +1,56 @@
+{
+  "template": {
+    "taskCount": 1,
+    "parallelism": 1,
+    "template": {
+      "serviceAccount": "sa-bvl-gold@bvl-analytics-2026.iam.gserviceaccount.com",
+      "maxRetries": 0,
+      "timeout": "1800s",
+      "containers": [
+        {
+          "image": "<ARTIFACT_REGISTRY_IMAGE@SHA256>",
+          "command": [
+            "python"
+          ],
+          "args": [
+            "-c",
+            "\"\"\"Entrega controlada de entradas firmadas a los ejecutores.\"\"\"\n\nimport os\nimport sys\nimport json\nimport hashlib\nimport subprocess\nimport tempfile\nfrom pathlib import Path\nfrom datetime import datetime, timezone\n\nfrom google.cloud import storage\nfrom autorizacion_bigquery_t21 import validar_firma\nimport ejecutor_bigquery_operativo_t22 as bq\nimport ejecutor_exclusion_t22 as gold\n\ndef exigir(condicion, mensaje):\n    if not condicion:\n        raise PermissionError(mensaje)\n\ndef sha(raw):\n    return hashlib.sha256(raw).hexdigest()\n\nstage = sys.argv[1]\n\nconfig = {\n    \"exclusion\": (\n        \"ejecutor_exclusion_t22.py\",\n        [\"reserva\", \"reserva-sig\", \"claim\", \"claim-sig\"],\n        [\"--adquirir\"],\n    ),\n    \"bigquery\": (\n        \"ejecutor_bigquery_operativo_t22.py\",\n        [\"datos\", \"autorizacion\", \"firma\", \"quality\", \"quality-firma\"],\n        [\"--ejecutar\"],\n    ),\n    \"transferir\": (\n        \"ejecutor_publicacion_operativo_t22.py\",\n        [\"datos\", \"autorizacion\", \"firma\"],\n        [\"--fase\", \"transferir\", \"--ejecutar\"],\n    ),\n    \"registro\": (\n        \"ejecutor_publicacion_operativo_t22.py\",\n        [\"datos\", \"autorizacion\", \"firma\"],\n        [\"--fase\", \"registro\", \"--ejecutar\"],\n    ),\n    \"etiquetas\": (\n        \"ejecutor_publicacion_operativo_t22.py\",\n        [\"datos\", \"autorizacion\", \"firma\"],\n        [\"--fase\", \"etiquetas\", \"--ejecutar\"],\n    ),\n    \"reconciliar\": (\n        \"reconciliador_final_operativo_t22.py\",\n        [\"datos\", \"autorizacion\", \"firma\", \"registro\"],\n        [],\n    ),\n    \"persistir\": (\n        \"persistencia_final_operativa_t22.py\",\n        [\"datos\", \"autorizacion\", \"firma\", \"registro\",\n         \"resultado\", \"resultado-firma\"],\n        [\"--persistir\"],\n    ),\n}\n\nscript, campos, extras = config[stage]\n\nes_gold = stage in (\"exclusion\", \"transferir\", \"registro\")\n\nidentidad = gold.IDENTIDAD if es_gold else bq.IDENTITY\n\n(gold.verificar_identidad if es_gold\n else bq.verificar_identidad)()\n\ncliente = storage.Client(project=\"bvl-analytics-2026\")\n\ndef descargar(ref):\n    uri = ref[\"uri\"]\n\n    exigir(\n        uri.startswith((\n            \"gs://bvl26-control-7f3a9c/\",\n            \"gs://bvl26-gold-7f3a9c/\",\n        )),\n        \"Bucket incompatible\",\n    )\n\n    bucket, nombre = uri[5:].split(\"/\", 1)\n    gen = int(ref[\"generation\"])\n\n    exigir(gen > 0, \"Generation requerida\")\n\n    raw = cliente.bucket(bucket).blob(\n        nombre, generation=gen\n    ).download_as_bytes(\n        if_generation_match=gen,\n        retry=None,\n        timeout=60,\n    )\n\n    exigir(\n        sha(raw) == ref[\"sha256\"]\n        and len(raw) == ref[\"size_bytes\"],\n        \"Objeto incompatible\",\n    )\n\n    return raw\n\ndef referencia(variable):\n    return json.loads(os.environ[variable])\n\npem = descargar(referencia(\"BVL_PEM_REF\"))\n\nraw = descargar(referencia(\"BVL_STAGE_REF\"))\nsig = descargar(referencia(\"BVL_STAGE_SIG_REF\"))\n\ndoc = validar_firma(raw, sig, pem)\n\nexigir(\n    doc[\"schema_version\"] == \"BVL-T22-JOB-INPUT-v1\"\n    and doc[\"stage\"] == stage\n    and doc[\"service_account\"] == identidad\n    and doc[\"executor_commit\"] == bq.commit_actual()\n    and doc[\"stage_authorized\"] is True,\n    \"Entrada no autorizada\",\n)\n\nfor campo in (\"run_id\", \"attempt_id\", \"batch_id\"):\n    exigir(\n        doc[campo] == os.environ[\"BVL_\" + campo.upper()],\n        \"Contexto incompatible\",\n    )\n\nahora = datetime.now(timezone.utc)\n\ninicio = datetime.fromisoformat(\n    doc[\"not_before_utc\"].replace(\"Z\", \"+00:00\")\n)\n\nfin = datetime.fromisoformat(\n    doc[\"expires_at_utc\"].replace(\"Z\", \"+00:00\")\n)\n\nexigir(inicio <= ahora < fin, \"Autorizacion vencida\")\n\nexigir(\n    set(doc[\"files\"]) == set(campos),\n    \"Entradas incompletas o inesperadas\",\n)\n\nwith tempfile.TemporaryDirectory() as temporal:\n\n    raiz = Path(temporal)\n\n    (raiz / \"quality.pem\").write_bytes(pem)\n\n    comando = [\n        sys.executable,\n        \"/app/src/gold/bigquery/incremental/\" + script,\n        \"--pem\", str(raiz / \"quality.pem\"),\n    ]\n\n    for campo in campos:\n        ruta = raiz / campo\n        ruta.write_bytes(descargar(doc[\"files\"][campo]))\n        comando.extend([\"--\" + campo, str(ruta)])\n\n    if stage == \"exclusion\":\n        comando.extend([\"--commit\", bq.commit_actual()])\n        alcance = json.loads((raiz / \"reserva\").read_bytes())\n    else:\n        datos = json.loads((raiz / \"datos\").read_bytes())\n        alcance = datos[\"parametros\"]\n\n    for campo in (\"run_id\", \"attempt_id\", \"batch_id\"):\n        exigir(\n            alcance[campo] == doc[campo],\n            \"Documento de otro intento\",\n        )\n\n    if stage == \"transferir\":\n\n        fisico = Path(\"/tmp/bvl-t22/physical\")\n        fisico.mkdir(parents=True, exist_ok=False)\n\n        exigir(\n            datos[\"carpeta\"] == str(fisico),\n            \"Carpeta firmada incompatible\",\n        )\n\n        archivos = doc[\"physical_files\"]\n\n        exigir(len(archivos) == 101, \"Inventario incompatible\")\n\n        for entrada in archivos:\n            relativo = Path(entrada[\"relative_path\"])\n\n            exigir(\n                not relativo.is_absolute()\n                and \"..\" not in relativo.parts\n                and relativo.suffix == \".parquet\",\n                \"Ruta fisica incompatible\",\n            )\n\n            ruta = fisico / relativo\n            ruta.parent.mkdir(parents=True, exist_ok=True)\n\n            with ruta.open(\"xb\") as f:\n                f.write(descargar(entrada[\"reference\"]))\n\n    # Claim exclusivo de la etapa. No permite reejecucion\n    # automatica tras un fallo parcial.\n\n    for campo in (\"run_id\", \"attempt_id\"):\n        valor = doc[campo]\n        exigir(\n            bool(valor) and all(\n                c.isascii() and (c.isalnum() or c in \"_-\")\n                for c in valor\n            ),\n            \"Identificador incompatible\",\n        )\n\n    prefijo = (\n        f\"audit/gold/run_id={doc['run_id']}/\"\n        f\"attempt_id={doc['attempt_id']}/remote_jobs/{stage}\"\n    )\n\n    def crear(nombre, contenido):\n        blob = cliente.bucket(\n            \"bvl26-control-7f3a9c\"\n        ).blob(prefijo + \"/\" + nombre)\n\n        blob.upload_from_string(\n            contenido,\n            content_type=\"application/json\",\n            if_generation_match=0,\n            retry=None,\n            timeout=60,\n        )\n\n        observado = blob.download_as_bytes(\n            if_generation_match=int(blob.generation),\n            retry=None,\n            timeout=60,\n        )\n\n        exigir(observado == contenido, \"Evidencia incompatible\")\n\n    exigir(\n        datetime.now(timezone.utc) < fin,\n        \"Autorizacion vencida\",\n    )\n\n    crear(\"claim.json\", json.dumps({\n        \"stage\": stage,\n        \"input_sha256\": sha(raw),\n        \"executor_commit\": bq.commit_actual(),\n        \"run_id\": doc[\"run_id\"],\n        \"attempt_id\": doc[\"attempt_id\"],\n        \"batch_id\": doc[\"batch_id\"],\n    }, sort_keys=True).encode())\n\n    proceso = subprocess.run(\n        comando + extras,\n        capture_output=True,\n        text=True,\n        check=False,\n    )\n\n    if proceso.stderr:\n        print(proceso.stderr, file=sys.stderr)\n\n    if proceso.returncode != 0:\n        raise SystemExit(proceso.returncode)\n\n    resultado = json.loads(proceso.stdout)\n\n    exigir(\n        resultado.get(\"status\")\n        not in (None, \"BLOCK_AND_RECOVER\",\n                \"EJECUCION_NO_AUTORIZADA\"),\n        \"Etapa no completada\",\n    )\n\n    crear(\"receipt.json\", json.dumps({\n        \"stage\": stage,\n        \"input_sha256\": sha(raw),\n        \"result\": resultado,\n        \"quality_review_required\": True,\n    }, sort_keys=True).encode())\n\n    print(json.dumps(resultado))\n",
+            "registro"
+          ],
+          "resources": {
+            "limits": {
+              "cpu": "1",
+              "memory": "1Gi"
+            }
+          },
+          "env": [
+            {
+              "name": "BVL_STAGE_REF",
+              "value": "<PENDIENTE>"
+            },
+            {
+              "name": "BVL_STAGE_SIG_REF",
+              "value": "<PENDIENTE>"
+            },
+            {
+              "name": "BVL_PEM_REF",
+              "value": "<PENDIENTE>"
+            },
+            {
+              "name": "BVL_RUN_ID",
+              "value": "<PENDIENTE>"
+            },
+            {
+              "name": "BVL_ATTEMPT_ID",
+              "value": "<PENDIENTE>"
+            },
+            {
+              "name": "BVL_BATCH_ID",
+              "value": "<PENDIENTE>"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

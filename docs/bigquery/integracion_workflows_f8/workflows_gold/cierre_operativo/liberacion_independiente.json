@@ -1,0 +1,22 @@
+{
+  "service_account": "sa-bvl-release@bvl-analytics-2026.iam.gserviceaccount.com",
+  "command": [
+    "python"
+  ],
+  "args": [
+    "/app/src/gold/bigquery/incremental/ejecutor_liberacion_gold_t22.py",
+    "--autorizacion",
+    "/tmp/release/authorization.json",
+    "--firma",
+    "/tmp/release/authorization.sig",
+    "--pem",
+    "/tmp/release/quality.pem",
+    "--liberar"
+  ],
+  "signed_inputs_required": true,
+  "input_materialization_required": true,
+  "max_retries": 0,
+  "automatic_release": false,
+  "workflow_managed": false,
+  "deployment_authorized": false
+}
