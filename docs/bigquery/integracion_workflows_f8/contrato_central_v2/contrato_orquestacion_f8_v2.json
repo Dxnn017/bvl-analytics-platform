@@ -1,0 +1,110 @@
+{
+  "schema_version": "BVL-F8-ORQUESTACION-CANDIDATO-v2",
+  "project": "bvl-analytics-2026",
+  "region": "southamerica-west1",
+  "status": "CANDIDATO_NO_AUTORIZADO",
+  "execution_authorized": false,
+  "publication_authorized": false,
+  "automatic_retries": 0,
+  "required_context": [
+    "event_id",
+    "run_id",
+    "attempt_id",
+    "dataset",
+    "ingestion_date",
+    "quality_context_ref"
+  ],
+  "initial_scope": {
+    "dataset": "smv/cotizaciones",
+    "silver_product": "mercado_diario/cotizaciones"
+  },
+  "stages": [
+    "BRONZE_QUALITY",
+    "SILVER_DATAPROC",
+    "SILVER_QUALITY",
+    "GOLD_DATAPROC",
+    "GOLD_QUALITY",
+    "BIGQUERY_INCREMENTAL",
+    "FINAL_RECONCILIATION"
+  ],
+  "silver_transitions": {
+    "SIN_CAMBIOS": "FINALIZAR_SIN_CAMBIOS",
+    "STAGING_VALIDADO_NO_PUBLICADO": "SILVER_QUALITY",
+    "BLOQUEADO_CORRECCIONES": "DETENER",
+    "FALLO": "DETENER",
+    "BLOQUEADO_QUALITY": "DETENER",
+    "ESTADO_INCIERTO": "DETENER_Y_CONCILIAR"
+  },
+  "gold_supported_products": [
+    "mercado_valor_diario",
+    "actividad_sab_diaria",
+    "empresa_trimestre"
+  ],
+  "gold_processing_scope": "SOLO_PRODUCTOS_AFECTADOS_Y_AUTORIZADOS",
+  "security": {
+    "signed_quality_required": true,
+    "generation_verification_required": true,
+    "sha256_verification_required": true,
+    "audit_create_only": true,
+    "unknown_state_blocks_execution": true,
+    "delete_allowed": false,
+    "final_truncate_allowed": false,
+    "application_can_authorize": false,
+    "release_artifacts_verified": true,
+    "missing_receipt_blocks_execution": true,
+    "unknown_state_blocks_retry": true,
+    "caller_supplied_status_trusted": false,
+    "caller_supplied_executable_trusted": false,
+    "independent_quality_required": true
+  },
+  "historical_bigquery_initialization_required": true,
+  "release_candidates": {
+    "silver_commit": "072434027a0b1d1e68c3dfb0b65d38fa926fb7fb",
+    "gold_commit": "d526c9ac37480b017c6b16dbedfe57f43eb4a9e4",
+    "ratified": false
+  },
+  "quality_context_ref": {
+    "required_fields": [
+      "uri",
+      "generation",
+      "sha256"
+    ],
+    "external_reference": true,
+    "self_reference_allowed": false
+  },
+  "exclusion": {
+    "contract": "BVL-F8-EXCLUSION-CONTRACT-v3",
+    "active_lock_per_run": true,
+    "persistent_claim_per_attempt": true,
+    "automatic_release": false,
+    "release_on_unknown_state": false,
+    "publication_cas_required": true
+  },
+  "execution_identity": {
+    "orchestrator": "sa-bvl-orchestrator",
+    "silver": "sa-bvl-silver",
+    "gold": "sa-bvl-gold",
+    "bigquery": "sa-bvl-bigquery",
+    "quality": "sa-bvl-quality",
+    "ml": "sa-bvl-ml",
+    "application": "sa-bvl-app"
+  },
+  "post_reconciliation": {
+    "ml_processing": {
+      "enabled": false,
+      "requires_separate_authorization": true
+    },
+    "streamlit": {
+      "read_published_results_only": true,
+      "can_request_execution": true,
+      "can_authorize": false
+    }
+  },
+  "activation_blockers": [
+    "SILVER_RELEASE_NOT_RATIFIED",
+    "GOLD_RELEASE_NOT_RATIFIED",
+    "QUALITY_OPERATIONAL_POLICY_PENDING",
+    "HISTORICAL_BIGQUERY_NOT_INITIALIZED",
+    "MATTHEW_IAM_TRANSITION_PENDING"
+  ]
+}
