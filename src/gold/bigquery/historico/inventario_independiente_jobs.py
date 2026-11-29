@@ -309,6 +309,8 @@ class InventarioRemoto:
 
         if parent is not None:
 
+            parametros.pop("all_users")
+
             parametros["parent_job"] = parent
 
         iterator = self._cliente.list_jobs(
@@ -327,7 +329,7 @@ class InventarioRemoto:
 
             for job in pagina:
 
-                raw = job.to_api_repr()
+                raw = metadatos_job(job)
 
                 ref = raw["jobReference"]
 
@@ -367,7 +369,7 @@ class InventarioRemoto:
             timeout=60,
         )
 
-        raw = job.to_api_repr()
+        raw = metadatos_job(job)
 
         require(
             identidad_job(raw) == jid,
@@ -583,3 +585,23 @@ def ejecutar_productivo(*args, **kwargs):
     raise PermissionError(
         "INVENTARIO_OPERATIVO_NO_RATIFICADO"
     )
+
+
+def metadatos_job(job):
+    from copy import deepcopy
+
+    raw = deepcopy(job.to_api_repr())
+
+    propiedades = getattr(job, "_properties", {})
+
+    if isinstance(propiedades, dict):
+        for campo, valor in propiedades.items():
+            if campo not in raw:
+                raw[campo] = deepcopy(valor)
+
+    require(
+        isinstance(raw.get("jobReference"), dict),
+        "Referencia remota ausente",
+    )
+
+    return raw

@@ -82,51 +82,55 @@ OPERADOR_ACREDITADO = "pieroalexismendozasantos@gmail.com"
 
 def validar_identidad_fuente(credenciales):
 
+    import requests
+
     from google.oauth2.credentials import Credentials
-    from google.auth.transport.requests import AuthorizedSession
+    from google.auth.transport.requests import Request
 
     require(
         isinstance(credenciales, Credentials),
-        "Se requieren credenciales OAuth de usuario"
+        "Se requieren credenciales OAuth de usuario",
     )
 
-    # Verificar la identidad de la credencial efectiva.
-    # No confiar en el usuario activo de gcloud ni en
-    # atributos locales editables de la credencial.
-    with AuthorizedSession(credenciales) as sesion:
+    credenciales.refresh(Request())
+
+    require(
+        credenciales.valid
+        and bool(credenciales.token),
+        "Credencial OAuth no vigente",
+    )
+
+    # UserInfo no recibe el encabezado de cuota.
+    # El ADC original conserva su proyecto de cuota.
+    with requests.Session() as sesion:
 
         respuesta = sesion.get(
             "https://openidconnect.googleapis.com/v1/userinfo",
+            headers={
+                "Authorization":
+                    "Bearer " + credenciales.token
+            },
             timeout=30,
             allow_redirects=False,
         )
 
         require(
             respuesta.status_code == 200,
-            "No fue posible acreditar identidad OAuth"
+            "No fue posible acreditar identidad OAuth: HTTP "
+            + str(respuesta.status_code),
         )
 
-        documento = respuesta.json()
+        identidad = respuesta.json()
 
     require(
-        isinstance(documento, dict),
-        "Respuesta de identidad incompatible"
+        identidad.get("email")
+        == "pieroalexismendozasantos@gmail.com",
+        "Identidad OAuth distinta del operador autorizado",
     )
 
     require(
-        documento.get("email") == OPERADOR_ACREDITADO,
-        "Operador OAuth no autorizado"
-    )
-
-    require(
-        documento.get("email_verified") is True,
-        "Correo OAuth no verificado"
-    )
-
-    require(
-        isinstance(documento.get("sub"), str)
-        and bool(documento["sub"].strip()),
-        "Identificador OAuth inexistente"
+        identidad.get("email_verified") is True,
+        "Correo OAuth no verificado",
     )
 
     return True

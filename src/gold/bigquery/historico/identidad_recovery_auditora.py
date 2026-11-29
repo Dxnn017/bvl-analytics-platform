@@ -184,7 +184,20 @@ class AuditorJobs:
     ):
 
         require(
-            kwargs.get("all_users") is True
+            (
+                (
+                    kwargs.get("parent_job") is None
+                    and kwargs.get("all_users") is True
+                )
+                or
+                (
+                    isinstance(
+                        kwargs.get("parent_job"), str
+                    )
+                    and bool(kwargs["parent_job"])
+                    and kwargs.get("all_users") is not True
+                )
+            )
             and kwargs.get("retry") is None,
             "Listado auditor incompatible",
         )
