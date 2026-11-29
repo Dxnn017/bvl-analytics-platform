@@ -96,3 +96,98 @@ def validar_merge_final(
         "script_completed": True,
         "commit_independently_verified": False,
     }
+
+
+def consulta_commit_independiente():
+    return """
+SELECT
+    product,
+    batch_id,
+    run_id,
+    attempt_id,
+    execution_scope_sha256,
+    evidence_sha256
+FROM `bvl-analytics-2026.gold_analytics_control.incremental_attempt_bindings_v3`
+WHERE batch_id = @batch_id
+"""
+
+
+def consulta_grupo_transaccional():
+    return """
+SELECT
+    batch_id,
+    run_id,
+    attempt_id,
+    execution_scope_sha256,
+    products_signature,
+    status
+FROM `bvl-analytics-2026.gold_analytics_control.incremental_groups_v3`
+WHERE batch_id = @batch_id
+"""
+
+
+def validar_commit_independiente(
+    parametros, ledger, versiones, bindings, grupos
+):
+    from versionado_publicacion_t22 import (
+        validar_ledger,
+        validar_versiones,
+    )
+
+    ledger_verificado = validar_ledger(
+        parametros, ledger
+    )
+
+    versiones_verificadas = validar_versiones(
+        parametros, versiones
+    )
+
+    contexto = {
+        campo: parametros[campo]
+        for campo in (
+            "batch_id",
+            "run_id",
+            "attempt_id",
+            "execution_scope_sha256",
+        )
+    }
+
+    binding_esperado = {
+        **contexto,
+        "product": "mercado_valor_diario",
+        "evidence_sha256": parametros[
+            "mercado_evidence_sha256"
+        ],
+    }
+
+    grupo_esperado = {
+        **contexto,
+        "products_signature": "mercado_valor_diario",
+        "status": "COMPLETED",
+    }
+
+    bindings = list(bindings)
+    grupos = list(grupos)
+
+    if len(bindings) != 1:
+        raise ValueError("Binding ausente o duplicado")
+
+    if dict(bindings[0]) != binding_esperado:
+        raise ValueError("Binding V3 incompatible")
+
+    if len(grupos) != 1:
+        raise ValueError("Grupo ausente o duplicado")
+
+    if dict(grupos[0]) != grupo_esperado:
+        raise ValueError("Grupo V3 incompatible")
+
+    return {
+        "status": "COMMIT_EVIDENCE_VALIDATED",
+        "ledger": ledger_verificado,
+        "versions": versiones_verificadas,
+        "binding": binding_esperado,
+        "group": grupo_esperado,
+        "bigquery_committed": False,
+        "visible_as_production": False,
+        "ml_execution_allowed": False,
+    }
