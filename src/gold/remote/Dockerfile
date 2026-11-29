@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python@sha256:7032841967d07aa3353905945dc186901c89b6b319c61425f4439f677a4a8a34
 
 WORKDIR /app
 
@@ -9,12 +9,7 @@ ENV PYTHONPATH=/app/src/gold/remote:/app/src/gold/bigquery/incremental:/app/src/
 
 COPY src/ /app/src/
 
-RUN pip install --no-cache-dir \
-    google-cloud-storage \
-    google-cloud-bigquery \
-    cryptography \
-    pyarrow \
-    PyYAML
+RUN pip install --no-cache-dir -r /app/src/gold/remote/requirements.lock
 
 USER 65532:65532
 

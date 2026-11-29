@@ -11,7 +11,6 @@ import json
 from pathlib import Path
 from functools import reduce
 
-from pyspark.sql import functions as F
 
 
 BASE_GOLD = (
@@ -337,6 +336,7 @@ def condicion_particiones_invalidas(
     producto, configuracion,
 ):
 
+    from pyspark.sql import functions as F
     fecha = F.col(
         configuracion["bigquery_partition"]
     )
@@ -371,6 +371,7 @@ def condicion_particiones_invalidas(
 
 def contar_condicion(condicion, nombre):
 
+    from pyspark.sql import functions as F
     return F.count(
         F.when(condicion, 1)
     ).alias(nombre)
@@ -378,6 +379,7 @@ def contar_condicion(condicion, nombre):
 
 def expresion_decimal_exacta(nombre):
 
+    from pyspark.sql import functions as F
     original = F.col(nombre)
 
     convertido = F.expr(
@@ -407,6 +409,7 @@ def preparar_producto(
     contrato,
 ):
 
+    from pyspark.sql import functions as F
     exigir(
         producto in PRODUCTOS,
         "Producto historico no admitido"
