@@ -568,6 +568,7 @@ def argumentos():
             "generar-final",
             "preparar-final",
             "recuperacion",
+            "recuperacion-cloud",
         ],
     )
 
@@ -658,7 +659,17 @@ def main():
             "Documentos firmados obligatorios"
         )
 
-        if args.modo == "staging":
+        if args.modo == "recuperacion-cloud":
+
+            from recuperacion_historica_supervisada import (
+                recuperar_jobs_registrados,
+            )
+
+            resultado = recuperar_jobs_registrados(
+                crear_sesion(args)
+            )
+
+        elif args.modo == "staging":
 
             resultado = staging_supervisado(args)
 

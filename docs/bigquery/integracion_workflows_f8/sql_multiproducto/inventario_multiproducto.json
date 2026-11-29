@@ -1,0 +1,264 @@
+{
+  "automatic_retries": 0,
+  "execution_authorized": false,
+  "files": [
+    {
+      "file": "control_multiproducto_v3_bloqueado.sql",
+      "sha256": "42da65f4d72673f882d2db907db0239ad06cf7898b77e72d130c2174388b598a",
+      "size_bytes": 1001
+    },
+    {
+      "file": "merge_empresa_bloqueado.sql",
+      "sha256": "8ebbd8c1dbf93d2fd2d03baad9df4657b26a5f0104e9f563c987470e66a9181a",
+      "size_bytes": 35804
+    },
+    {
+      "file": "merge_empresa_mercado_bloqueado.sql",
+      "sha256": "699638266df9b6b0a534df8b4840422dd2728e5049c31149311454c0981c1688",
+      "size_bytes": 62901
+    },
+    {
+      "file": "merge_mercado_bloqueado.sql",
+      "sha256": "42fc68db7459bc881bcfa6c22609ec71fc211f92313f650dd0b0b1fc5951c1b2",
+      "size_bytes": 30963
+    },
+    {
+      "file": "merge_sab_bloqueado.sql",
+      "sha256": "1f0903be63ff44319fcf0b08f12394972b7499a8559f1ae03563120643335dfe",
+      "size_bytes": 33541
+    },
+    {
+      "file": "merge_sab_empresa_bloqueado.sql",
+      "sha256": "c9236f460d325bd2bb77a2d255f59519c63309ddb22948cf1979c2c74b09062a",
+      "size_bytes": 65479
+    },
+    {
+      "file": "merge_sab_empresa_mercado_bloqueado.sql",
+      "sha256": "35daa2af51a61854e2159f1b100c7367d994dfb822ff20ac39f44cec20241ec7",
+      "size_bytes": 92576
+    },
+    {
+      "file": "merge_sab_mercado_bloqueado.sql",
+      "sha256": "156f4c190c891b436bbad959c78618e22ce5af947baef15f819123e601e6f7c2",
+      "size_bytes": 60638
+    }
+  ],
+  "global_lock_required": true,
+  "google_sql_engine_validated": false,
+  "historical_initialization_required": true,
+  "policy": "ALL_OR_NOTHING",
+  "publication_authorized": false,
+  "quality_approval_required": true,
+  "scenarios": [
+    {
+      "file": "merge_sab_bloqueado.sql",
+      "parameters": [
+        "attempt_id",
+        "batch_id",
+        "execution_scope_sha256",
+        "run_id",
+        "sab_evidence_sha256",
+        "sab_expected_rows",
+        "sab_gold_contract_sha256",
+        "sab_new_version",
+        "sab_payload_sha256",
+        "sab_previous_version",
+        "sab_source_manifest_sha256",
+        "sab_source_version",
+        "sab_staging_content_sha256",
+        "sab_transfer_sha256"
+      ],
+      "products": [
+        "actividad_sab_diaria"
+      ]
+    },
+    {
+      "file": "merge_empresa_bloqueado.sql",
+      "parameters": [
+        "attempt_id",
+        "batch_id",
+        "empresa_evidence_sha256",
+        "empresa_expected_rows",
+        "empresa_gold_contract_sha256",
+        "empresa_new_version",
+        "empresa_payload_sha256",
+        "empresa_previous_version",
+        "empresa_source_manifest_sha256",
+        "empresa_source_version",
+        "empresa_staging_content_sha256",
+        "empresa_transfer_sha256",
+        "execution_scope_sha256",
+        "run_id"
+      ],
+      "products": [
+        "empresa_trimestre"
+      ]
+    },
+    {
+      "file": "merge_mercado_bloqueado.sql",
+      "parameters": [
+        "attempt_id",
+        "batch_id",
+        "execution_scope_sha256",
+        "mercado_evidence_sha256",
+        "mercado_expected_rows",
+        "mercado_gold_contract_sha256",
+        "mercado_new_version",
+        "mercado_payload_sha256",
+        "mercado_previous_version",
+        "mercado_source_manifest_sha256",
+        "mercado_source_version",
+        "mercado_staging_content_sha256",
+        "mercado_transfer_sha256",
+        "run_id"
+      ],
+      "products": [
+        "mercado_valor_diario"
+      ]
+    },
+    {
+      "file": "merge_sab_empresa_bloqueado.sql",
+      "parameters": [
+        "attempt_id",
+        "batch_id",
+        "empresa_evidence_sha256",
+        "empresa_expected_rows",
+        "empresa_gold_contract_sha256",
+        "empresa_new_version",
+        "empresa_payload_sha256",
+        "empresa_previous_version",
+        "empresa_source_manifest_sha256",
+        "empresa_source_version",
+        "empresa_staging_content_sha256",
+        "empresa_transfer_sha256",
+        "execution_scope_sha256",
+        "run_id",
+        "sab_evidence_sha256",
+        "sab_expected_rows",
+        "sab_gold_contract_sha256",
+        "sab_new_version",
+        "sab_payload_sha256",
+        "sab_previous_version",
+        "sab_source_manifest_sha256",
+        "sab_source_version",
+        "sab_staging_content_sha256",
+        "sab_transfer_sha256"
+      ],
+      "products": [
+        "actividad_sab_diaria",
+        "empresa_trimestre"
+      ]
+    },
+    {
+      "file": "merge_sab_mercado_bloqueado.sql",
+      "parameters": [
+        "attempt_id",
+        "batch_id",
+        "execution_scope_sha256",
+        "mercado_evidence_sha256",
+        "mercado_expected_rows",
+        "mercado_gold_contract_sha256",
+        "mercado_new_version",
+        "mercado_payload_sha256",
+        "mercado_previous_version",
+        "mercado_source_manifest_sha256",
+        "mercado_source_version",
+        "mercado_staging_content_sha256",
+        "mercado_transfer_sha256",
+        "run_id",
+        "sab_evidence_sha256",
+        "sab_expected_rows",
+        "sab_gold_contract_sha256",
+        "sab_new_version",
+        "sab_payload_sha256",
+        "sab_previous_version",
+        "sab_source_manifest_sha256",
+        "sab_source_version",
+        "sab_staging_content_sha256",
+        "sab_transfer_sha256"
+      ],
+      "products": [
+        "actividad_sab_diaria",
+        "mercado_valor_diario"
+      ]
+    },
+    {
+      "file": "merge_empresa_mercado_bloqueado.sql",
+      "parameters": [
+        "attempt_id",
+        "batch_id",
+        "empresa_evidence_sha256",
+        "empresa_expected_rows",
+        "empresa_gold_contract_sha256",
+        "empresa_new_version",
+        "empresa_payload_sha256",
+        "empresa_previous_version",
+        "empresa_source_manifest_sha256",
+        "empresa_source_version",
+        "empresa_staging_content_sha256",
+        "empresa_transfer_sha256",
+        "execution_scope_sha256",
+        "mercado_evidence_sha256",
+        "mercado_expected_rows",
+        "mercado_gold_contract_sha256",
+        "mercado_new_version",
+        "mercado_payload_sha256",
+        "mercado_previous_version",
+        "mercado_source_manifest_sha256",
+        "mercado_source_version",
+        "mercado_staging_content_sha256",
+        "mercado_transfer_sha256",
+        "run_id"
+      ],
+      "products": [
+        "empresa_trimestre",
+        "mercado_valor_diario"
+      ]
+    },
+    {
+      "file": "merge_sab_empresa_mercado_bloqueado.sql",
+      "parameters": [
+        "attempt_id",
+        "batch_id",
+        "empresa_evidence_sha256",
+        "empresa_expected_rows",
+        "empresa_gold_contract_sha256",
+        "empresa_new_version",
+        "empresa_payload_sha256",
+        "empresa_previous_version",
+        "empresa_source_manifest_sha256",
+        "empresa_source_version",
+        "empresa_staging_content_sha256",
+        "empresa_transfer_sha256",
+        "execution_scope_sha256",
+        "mercado_evidence_sha256",
+        "mercado_expected_rows",
+        "mercado_gold_contract_sha256",
+        "mercado_new_version",
+        "mercado_payload_sha256",
+        "mercado_previous_version",
+        "mercado_source_manifest_sha256",
+        "mercado_source_version",
+        "mercado_staging_content_sha256",
+        "mercado_transfer_sha256",
+        "run_id",
+        "sab_evidence_sha256",
+        "sab_expected_rows",
+        "sab_gold_contract_sha256",
+        "sab_new_version",
+        "sab_payload_sha256",
+        "sab_previous_version",
+        "sab_source_manifest_sha256",
+        "sab_source_version",
+        "sab_staging_content_sha256",
+        "sab_transfer_sha256"
+      ],
+      "products": [
+        "actividad_sab_diaria",
+        "empresa_trimestre",
+        "mercado_valor_diario"
+      ]
+    }
+  ],
+  "schema_version": "BVL-BQ-MULTIPRODUCT-TRANSACTION-CANDIDATE-v1"
+}

@@ -119,6 +119,17 @@ def inicializar_control_local(db):
             )
         );
 
+        CREATE TABLE IF NOT EXISTS bq_attempt_bindings (
+            product TEXT NOT NULL,
+            batch_id TEXT NOT NULL,
+            attempt_id TEXT NOT NULL,
+            execution_scope_sha256 TEXT NOT NULL,
+            evidence_sha256 TEXT NOT NULL,
+            PRIMARY KEY(product, batch_id),
+            FOREIGN KEY(product, batch_id)
+                REFERENCES bq_batches(product, batch_id)
+        );
+
         CREATE TABLE IF NOT EXISTS bq_version_history (
             product TEXT NOT NULL,
             version TEXT NOT NULL,
@@ -389,6 +400,8 @@ def procesar_incremental_local(
     contrato,
     *,
     fallo_simulado=None,
+    attempt_id=None,
+    execution_scope_sha256=None,
 ):
 
     exigir_conexion_local(db)
@@ -402,6 +415,26 @@ def procesar_incremental_local(
         ),
         "Punto de fallo incompatible"
     )
+
+    from preparador_incremental import validar_identidad
+    from trazabilidad_carga_historica import validar_sha
+
+    exigir(
+        (attempt_id is None)
+        == (execution_scope_sha256 is None),
+        "Identidad de intento incompleta",
+    )
+
+    vinculacion = None
+
+    if attempt_id is not None:
+        validar_identidad(attempt_id)
+        validar_sha(execution_scope_sha256)
+
+        vinculacion = (
+            attempt_id,
+            execution_scope_sha256,
+        )
 
     # Trabajar con una copia estable del paquete.
     paquete = deepcopy(paquete)
@@ -439,6 +472,38 @@ def procesar_incremental_local(
             """,
             (producto, batch),
         ).fetchone()
+
+        intento_registrado = db.execute(
+            """
+            SELECT attempt_id,
+                   execution_scope_sha256,
+                   evidence_sha256
+            FROM bq_attempt_bindings
+            WHERE product = ?
+              AND batch_id = ?
+            """,
+            (producto, batch),
+        ).fetchone()
+
+        intento_esperado = (
+            (*vinculacion, paquete["evidence_sha256"])
+            if vinculacion is not None
+            else None
+        )
+
+        if anterior_batch is not None:
+
+            exigir(
+                intento_registrado == intento_esperado,
+                "Replay con intento o alcance incompatible",
+            )
+
+        else:
+
+            exigir(
+                intento_registrado is None,
+                "Vinculacion huerfana en ledger",
+            )
 
         # Resolver REPLAY antes de validar continuidad:
         # un lote completado puede pertenecer a una
@@ -708,6 +773,21 @@ def procesar_incremental_local(
                 informe_sha,
             ),
         )
+
+        if vinculacion is not None:
+
+            db.execute(
+                """
+                INSERT INTO bq_attempt_bindings
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (
+                    producto,
+                    batch,
+                    *vinculacion,
+                    paquete["evidence_sha256"],
+                ),
+            )
 
         if fallo_simulado == "AFTER_AUDIT":
 

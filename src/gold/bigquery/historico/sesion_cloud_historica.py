@@ -346,6 +346,8 @@ class SesionHistorica:
             "Cuenta impersonada incompatible"
         )
 
+        self._credenciales = credenciales
+
         self.storage = storage.Client(
             project=PROJECT,
             credentials=credenciales,
@@ -446,6 +448,75 @@ class SesionHistorica:
             ],
             "Autorizacion sustituida"
         )
+
+    def renovar_credenciales(self):
+
+        """Renovacion explicita; no reenvia jobs."""
+
+        from datetime import timedelta
+        from google.auth.transport.requests import Request
+
+        self.revalidar()
+
+        cred = self._credenciales
+
+        require(
+            cred.service_account_email == ACCOUNT,
+            "Identidad de renovacion incompatible"
+        )
+
+        now = datetime.now(timezone.utc)
+
+        vencimiento = cred.expiry
+
+        if vencimiento is not None:
+
+            if vencimiento.tzinfo is None:
+
+                vencimiento = vencimiento.replace(
+                    tzinfo=timezone.utc
+                )
+
+        renovar = (
+            not cred.valid
+            or vencimiento is None
+            or vencimiento <= now + timedelta(seconds=120)
+        )
+
+        if renovar:
+
+            # No capturar un fallo para reintentar
+            # automaticamente una operacion de datos.
+            cred.refresh(Request())
+
+        require(
+            cred.valid
+            and cred.expiry is not None
+            and cred.service_account_email == ACCOUNT,
+            "Renovacion no confirmada"
+        )
+
+        expiracion = cred.expiry
+
+        if expiracion.tzinfo is None:
+
+            expiracion = expiracion.replace(
+                tzinfo=timezone.utc
+            )
+
+        require(
+            expiracion > datetime.now(timezone.utc),
+            "Credencial expirada"
+        )
+
+        self.revalidar()
+
+        return {
+            "service_account": ACCOUNT,
+            "renewed": renovar,
+            "expires_at_utc": expiracion.isoformat(),
+            "automatic_job_retry": False,
+        }
 
     def verificar_current(self):
 

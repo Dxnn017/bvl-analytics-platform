@@ -460,6 +460,137 @@ def preparar_local(repo, contexto, solicitud, destino):
         spark.stop()
 
 
+def plan_local_vinculado(
+    repo,
+    contexto,
+    alcance_path,
+    informe_path,
+    destino,
+):
+
+    """Materializa un plan local, sin autorizar operaciones."""
+
+    from plan_incremental_vinculado import (
+        construir_plan,
+    )
+
+    from sesion_cloud_historica import (
+        escribir_exclusivo,
+    )
+
+    contrato = cargar_contrato(repo)
+
+    contexto = validar_contexto(
+        contexto,
+        contrato,
+    )
+
+    laboratorio = (
+        Path.home() / "VALIDACION_FASE8_551"
+    ).resolve(strict=True)
+
+    def entrada(valor):
+
+        original = Path(valor).expanduser()
+
+        exigir(
+            original.is_absolute()
+            and not original.is_symlink(),
+            "Entrada local incompatible",
+        )
+
+        ruta = original.resolve(strict=True)
+
+        exigir(
+            ruta.is_relative_to(laboratorio)
+            and ruta.is_file()
+            and ruta.suffix == ".json",
+            "Entrada fuera del laboratorio",
+        )
+
+        return ruta
+
+    alcance_path = entrada(alcance_path)
+    informe_path = entrada(informe_path)
+
+    destino_original = Path(destino).expanduser()
+
+    exigir(
+        destino_original.is_absolute()
+        and not destino_original.is_symlink(),
+        "Destino local incompatible",
+    )
+
+    destino = destino_original.resolve()
+
+    exigir(
+        destino.is_relative_to(laboratorio)
+        and destino.parent.is_dir()
+        and not destino.exists()
+        and destino.suffix == ".json",
+        "Destino existente o no autorizado",
+    )
+
+    alcance = leer_json(alcance_path)
+    informe = leer_json(informe_path)
+
+    exigir(
+        alcance["context"] == contexto,
+        "Alcance de otro contexto Workflows",
+    )
+
+    plan = construir_plan(
+        repo,
+        alcance,
+        informe,
+    )
+
+    exigir(
+        plan["execution_authorized"] is False,
+        "Plan operativo no autorizado",
+    )
+
+    documento = {
+        "schema_version":
+            "BVL-F8-LOCAL-LINKED-PLAN-v1",
+        "plan": plan,
+        "input_refs": [
+            {
+                "path": str(archivo),
+                "sha256": sha256(archivo.read_bytes()),
+                "size_bytes": archivo.stat().st_size,
+            }
+            for archivo in (
+                alcance_path,
+                informe_path,
+            )
+        ],
+        "execution_authorized": False,
+        "publication_authorized": False,
+    }
+
+    escribir_exclusivo(
+        destino,
+        documento,
+    )
+
+    salida = dict(plan["workflow_output"])
+
+    salida["evidence_refs"] = [
+        *salida["evidence_refs"],
+        {
+            "path": str(destino),
+            "sha256": sha256(destino.read_bytes()),
+            "size_bytes": destino.stat().st_size,
+        },
+    ]
+
+    salida["cloud_execution_authorized"] = False
+    salida["automatic_retries"] = 0
+
+    return salida
+
+
 def ejecutar_productivo():
 
     raise PermissionError(
@@ -477,6 +608,7 @@ def main():
         choices=[
             "prevalidar",
             "preparar-local",
+            "plan-local-vinculado",
         ],
     )
 
@@ -502,11 +634,41 @@ def main():
         "--output",
     )
 
+    parser.add_argument("--scope")
+    parser.add_argument("--batch-report")
+
     args = parser.parse_args()
 
     contexto = leer_json(args.context)
 
-    if args.mode == "prevalidar":
+    if args.mode != "plan-local-vinculado":
+
+        exigir(
+            args.scope is None
+            and args.batch_report is None,
+            "Parametros de plan no permitidos",
+        )
+
+    if args.mode == "plan-local-vinculado":
+
+        exigir(
+            args.scope
+            and args.batch_report
+            and args.output
+            and args.silver_state is None
+            and args.local_request is None,
+            "Parametros de plan vinculado incompletos",
+        )
+
+        resultado = plan_local_vinculado(
+            args.repo,
+            contexto,
+            args.scope,
+            args.batch_report,
+            args.output,
+        )
+
+    elif args.mode == "prevalidar":
 
         exigir(
             args.silver_state is not None

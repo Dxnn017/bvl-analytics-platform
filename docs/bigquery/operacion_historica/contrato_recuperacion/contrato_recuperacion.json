@@ -1,0 +1,20 @@
+{
+  "schema_version": "BVL-BQ-LOCK-RECOVERY-v1",
+  "status": "CANDIDATO_NO_RATIFICADO",
+  "project": "bvl-analytics-2026",
+  "region": "southamerica-west1",
+  "lock_uri": "gs://bvl26-control-7f3a9c/locks/bigquery/gold_analytics.lock",
+  "release_conditions": {
+    "terminal_state_verified": true,
+    "all_jobs_reconciled": true,
+    "lock_owner_verified": true,
+    "generation_match_required": true,
+    "independent_quality_approval_required": true,
+    "execution_evidence_required": true
+  },
+  "automatic_release": false,
+  "release_on_unknown_state": false,
+  "executor_can_release": false,
+  "separate_release_identity_required": true,
+  "execution_authorized": false
+}
