@@ -17,7 +17,8 @@
 #
 # Variables del workflow: ORQUESTADOR_URL, MAX_ESPERA_QUALITY (minutos, def. 120), GOLD_WORKFLOW
 #   (def. bvl-gold-incremental-f8), ML_MAIN_URI, ML_PY_FILES, ML_MODEL_VERSION, ML_MODEL_URI (vacía = entrenamiento
-#   inicial del modelo oficial), ML_SPLIT (def. 2024-12-31).
+#   inicial del modelo oficial), ML_SPLIT (def. 2024-12-31), ML_VERIFICADOR_QUALITY ("modulo:funcion" de Quality;
+#   el job se niega a correr sin él). ML_PY_FILES admite varias URIs separadas por coma (bvl_ml.zip + verificador).
 # Variables del servicio de orquestación: SILVER_PUBLICACION_URI_TEMPLATE, GOLD_RESULT_URI_TEMPLATE,
 #   POLITICA_QUALITY_REF, VERIFICADOR_QUALITY, RELEASE_SILVER_REF.
 main:
@@ -316,7 +317,8 @@ ml_riesgo:
           - modelo_uri: ${default(sys.get_env("ML_MODEL_URI"), "")}
           - comunes: ["--env", "gcp", "--version", '${sys.get_env("ML_MODEL_VERSION")}', "--split", '${split}',
                       "--gold", '${versiones.mercado_valor_diario}', '${versiones.actividad_sab_diaria}', '${versiones.empresa_trimestre}',
-                      "--run-id", '${run_id}', "--attempt-id", '${attempt_id}', "--enable-final-gold-write", "false"]
+                      "--run-id", '${run_id}', "--attempt-id", '${attempt_id}', "--enable-final-gold-write", "false",
+                      "--verificador-quality", '${default(sys.get_env("ML_VERIFICADOR_QUALITY"), "")}']
           - args_ml: ${comunes}
     # Con ML_MODEL_URI: puntúa con el modelo oficial. Sin ella (solo la primera vez): entrena el modelo oficial
     # y lo guarda en gs://bvl26-gold-7f3a9c/ml/modelos/<version>/<run_id>_attempt_<attempt>/ (nunca sobrescribe).
@@ -338,7 +340,7 @@ ml_riesgo:
                 executionConfig: {serviceAccount: "sa-bvl-ml@bvl-analytics-2026.iam.gserviceaccount.com"}
               pysparkBatch:
                 mainPythonFileUri: ${sys.get_env("ML_MAIN_URI")}
-                pythonFileUris: ['${sys.get_env("ML_PY_FILES")}']
+                pythonFileUris: ${text.split(sys.get_env("ML_PY_FILES"), ",")}
                 args: ${args_ml}
         except:
           as: e

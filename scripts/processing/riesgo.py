@@ -175,6 +175,8 @@ def run(spark, args):
         *[F.lit(v).alias("version_gold_"+t) for t,v in zip(("mercado","sab","empresa"),args.gold)],
         F.sha2(F.to_json(F.struct("ruc", *FEATURES), {"ignoreNullFields":"false"}),256).alias("hash_features_entrada"),
         F.current_timestamp().alias("fecha_prediccion_utc"))
+    if args.env == "gcp":
+        return preds, report          # lo persiste ejecucion_ml (checkpoint + jobs BigQuery deterministas)
     persist(preds, args, run_id, report)
 
 
@@ -203,6 +205,8 @@ def parse_args(argv=None):
     p.add_argument("--enable-final-gold-write", choices=["true", "false"],
                    default=os.getenv("ENABLE_FINAL_GOLD_WRITE", "false").strip().lower(),
                    help="Lo fija el workflow (variable ENABLE_FINAL_GOLD_WRITE); nunca la App.")
+    p.add_argument("--verificador-quality", default=os.getenv("VERIFICADOR_QUALITY"),
+                   help='Verificador de firma de Quality "paquete.modulo:funcion" (gcp: obligatorio).')
     args = p.parse_args(argv)
     if "." not in args.staging_dataset:
         args.staging_dataset = f"{args.project}.{args.staging_dataset}"
@@ -221,6 +225,8 @@ def parse_args(argv=None):
 def main():
     args = parse_args()
     verificar_gold(args)
+    if args.env == "gcp":
+        return main_gcp(args)
     builder = SparkSession.builder.appName("BVL riesgo").config("spark.sql.session.timeZone","UTC")
     if args.env == "local":
         builder = builder.master("local[2]").config("spark.sql.shuffle.partitions","4")
@@ -229,6 +235,30 @@ def main():
         run(spark,args)
     finally:
         spark.stop()
+
+
+def main_gcp(args):
+    """GCP: verifica la autorización Quality y el paquete ANTES de Spark; no repite intentos terminados y
+    reanuda desde el último checkpoint (ver scripts/integration/ejecucion_ml.py)."""
+    from scripts.integration import ejecucion_ml as E
+    ejecucion = E.preparar(args)
+    terminado = ejecucion.reclamar()
+    if terminado:
+        print(json.dumps(dict(terminado, nota="Intento ya completado: no se recalcula.")))
+        return terminado
+    rep = ejecucion.reporte()
+    if rep is None and ejecucion.modelo_guardado():
+        args.load_model = True        # reanudación: el modelo de este intento ya se guardó; no se reentrena
+    if rep is None:
+        spark = SparkSession.builder.appName("BVL riesgo").config("spark.sql.session.timeZone", "UTC").getOrCreate()
+        try:
+            preds, report = run(spark, args)
+            rep = ejecucion.guardar_predicciones(preds, report)
+        finally:
+            spark.stop()
+    resultado = ejecucion.cargar_bigquery(rep)
+    print(json.dumps(resultado))
+    return resultado
 
 
 if __name__ == "__main__":

@@ -27,6 +27,7 @@ ENTREGADOS = (
     "docs/evidencias/pytest.txt",
     "docs/evidencias/ml_scoring_gold_real.json",
     "docs/evidencias/ml_scoring_gold_real.txt",
+    "tests/test_ejecucion_ml.py",
 )
 
 

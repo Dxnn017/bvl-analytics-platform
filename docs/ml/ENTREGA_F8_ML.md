@@ -12,7 +12,7 @@ Estado: **listo para integrar, no ejecutado en GCP** (no tengo permisos de despl
 
 | Archivo | SHA-256 | Uso |
 |---|---|---|
-| `bvl_ml.zip` | `331c7b7d74a13479e7d48b5990ef8cb036b77ecb79fe808f070c3df8c66a1045` | `pythonFileUris` |
+| `bvl_ml.zip` | `70444201c2302a141d1268394ff5498adcf64c439c4c9a63fcef79d75f2a05d1` | `pythonFileUris` |
 | `riesgo_main.py` | `1c8470a81753753bf67598a0541556564f7dea59ede6573a2812c1ae2279eafc` | `mainPythonFileUri` |
 | `MANIFIESTO_RELEASE_ML.json` | en el ZIP | commit + SHA de cada módulo |
 
@@ -31,8 +31,28 @@ Destino: `gs://bvl26-gold-7f3a9c/ml/codigo/commit=<commit>/` (lo sube quien teng
   - Se excluyen `hhi_mercado_fecha` y los 5 ratios financieros porque están 100 % vacíos en el entrenamiento.
 - Controles:
   - Antes de leer datos, compara `--gold` con la etiqueta `version_gold` de las 3 tablas y se detiene si no coinciden.
-  - El staging se escribe con `errorifexists`: un `(run_id, attempt_id)` repetido falla en lugar de sobrescribir.
   - El modelo se guarda sin `overwrite`.
+- **Ejecutor GCP** (`scripts/integration/ejecucion_ml.py`, correctivo de Liz). Antes de iniciar Spark:
+  1. **Verificación criptográfica de la autorización dentro del ejecutor.**
+     - Lee `authorization.json` y `.sig` fijados por generación y valida la firma con el verificador de Quality
+       (`--verificador-quality` o `VERIFICADOR_QUALITY`).
+     - Procesamiento exige `etapa: "ml"` y `enable_final_gold_write: false`.
+     - Publicación exige `etapa: "ml_publicacion"` y `true`: una autorización de procesamiento **no** sirve para publicar.
+     - Sin verificador, con firma inválida o con contenido incorrecto, el job termina sin leer ni escribir nada.
+  2. **Paquete vinculado a la solicitud firmada.**
+     - La autorización cita el `sha256` de la solicitud, y la solicitud fija `paquete_ml.modulos`, tomado del
+       `MANIFIESTO_RELEASE_ML.json` publicado.
+     - El ejecutor calcula el SHA de los módulos que **realmente** está ejecutando y se detiene si difieren.
+     - También exige que `--gold` coincida con las `versiones_gold` de la solicitud.
+  3. **Sin duplicados y con recuperación persistente** en `gs://bvl26-control-7f3a9c/audit/ml/run_id=/attempt_id=/`:
+     - `claim.json` (create-only): el intento queda ligado a una sola autorización y a unos parámetros; otro claim
+       distinto se rechaza.
+     - `result.json` (create-only): si existe, el intento ya terminó y se devuelve sin recalcular.
+     - `reporte.json` (create-only): checkpoint con la carpeta Parquet de predicciones. Al reanudar no se recalcula,
+       y si el modelo de ese intento ya se guardó, se carga en lugar de reentrenar.
+     - Cada job BigQuery lleva un `job_id` determinista `bvl_ml_<run>_a<att>_<paso>`. Si ya existe (409), se recupera
+       con `get_job` y se espera su resultado; nunca se lanza dos veces.
+     - Un job terminado con error exige un intento nuevo, con su propia autorización.
 - Corrección de esta entrega: en modo incremental, las variables del reporte e importancias ahora se toman del modelo
   cargado. Antes se etiquetaban con la lista completa y quedaban desplazadas.
 
@@ -52,7 +72,9 @@ Archivo: `config/contrato_gold_ml_v1.json`. Lo propone ML y lo deben ratificar P
 2. **Autorización ML.**
    - El orquestador deja la solicitud create-only en
      `requests/recurrent/ml/run_id=<run>/attempt_id=<ml>/request.json`. Fija el resultado Gold, sus versiones y el
-     paquete ML (`ML_PAQUETE_REF`).
+     paquete ML: commit, manifiesto (generación y SHA) y SHA de cada módulo, leídos de `ML_PAQUETE_MANIFIESTO_URI`.
+     Sin paquete fijado no hay solicitud.
+   - La publicación final se pide con `publicar: true`: es otra solicitud y otro intento (`etapa: "ml_publicacion"`).
    - Quality responde con `authorizations/ml/run_id=<run>/attempt_id=<ml>/authorization.json` + `.sig`.
    - El orquestador **acredita el control de Quality**; que el objeto exista no basta. Exige:
      - `run_id` y `attempt_id` exactos, `etapa: "ml"` y `decision: "AUTORIZADA"`;
@@ -78,23 +100,25 @@ Variables del workflow:
 | Variable | Valor |
 |---|---|
 | `ML_MAIN_URI` | `gs://bvl26-gold-7f3a9c/ml/codigo/commit=<commit>/riesgo_main.py` |
-| `ML_PY_FILES` | `gs://bvl26-gold-7f3a9c/ml/codigo/commit=<commit>/bvl_ml.zip` |
+| `ML_PY_FILES` | `gs://bvl26-gold-7f3a9c/ml/codigo/commit=<commit>/bvl_ml.zip`, más el paquete del verificador de Quality, separados por coma |
+| `ML_VERIFICADOR_QUALITY` | `modulo:funcion` del verificador KMS de Quality; sin él el job no corre |
 | `ML_MODEL_VERSION` | `rf-bvl-gold-v3` |
 | `ML_MODEL_URI` | **vacía la primera vez** (entrena el modelo oficial); después, la ruta del modelo guardado |
 | `ML_SPLIT` | `2024-12-31` (valor por defecto) |
 
-Variable del servicio de orquestación: `ML_PAQUETE_REF={"commit":"<commit>","zip_sha256":"331c…1045","main_sha256":"1c84…afc"}`.
+Variable del servicio de orquestación: `ML_PAQUETE_MANIFIESTO_URI=gs://bvl26-gold-7f3a9c/ml/codigo/commit=<commit>/MANIFIESTO_RELEASE_ML.json`.
 
 Ejecución manual equivalente, por ejemplo para la primera corrida autorizada:
 
 ```bash
-V=<version_gold vigente>          # la misma en las 3 tablas
 gcloud dataproc batches submit pyspark gs://bvl26-gold-7f3a9c/ml/codigo/commit=<commit>/riesgo_main.py \
   --project bvl-analytics-2026 --region southamerica-west1 --version 2.2 \
   --batch ml-<run42>-<att16> --service-account sa-bvl-ml@bvl-analytics-2026.iam.gserviceaccount.com \
-  --py-files gs://bvl26-gold-7f3a9c/ml/codigo/commit=<commit>/bvl_ml.zip \
-  -- --env gcp --version rf-bvl-gold-v3 --split 2024-12-31 --gold $V $V $V \
-     --run-id <run_id> --attempt-id ml-bvl-<UTC>Z --enable-final-gold-write false
+  --py-files gs://bvl26-gold-7f3a9c/ml/codigo/commit=<commit>/bvl_ml.zip,<zip del verificador de Quality> \
+  -- --env gcp --version rf-bvl-gold-v3 --split 2024-12-31 --gold <v_mercado> <v_sab> <v_empresa> \
+     --run-id <run_id> --attempt-id ml-bvl-<UTC>Z --enable-final-gold-write false \
+     --verificador-quality <modulo:funcion>
+# --gold debe ser exactamente versiones_gold de la solicitud firmada (mercado = aplicada; SAB y empresa = anterior).
 # Corridas incrementales: añadir  --load-model --model gs://bvl26-gold-7f3a9c/ml/modelos/rf-bvl-gold-v3/<run>_attempt_<att>
 ```
 
@@ -103,7 +127,12 @@ Publicación final ML: es otra ejecución con un intento nuevo, autorizado por Q
 
 ## 5. Contratos de escritura de resultados
 
-**BigQuery staging** (siempre se escribe; expira en 7 días):
+**GCS de trabajo** (create-only, sin borrar):
+- Predicciones en Parquet: `gs://bvl26-gold-7f3a9c/ml/staging/run_id=<run>/attempt_id=<att>/escritura=<uuid>/`.
+- Auditoría del intento: `gs://bvl26-control-7f3a9c/audit/ml/run_id=<run>/attempt_id=<att>/claim.json`, `reporte.json` y
+  `result.json`. Este último incluye los `job_id`, las referencias de autorización y solicitud y el commit del paquete.
+
+**BigQuery staging** (se carga desde el Parquet con jobs deterministas; expira en 7 días):
 - `ml_analytics_staging.ml_pred_<run>_a<attempt>`: predicciones, misma estructura que `ml_predicciones_riesgo`.
 - `ml_analytics_staging.ml_corridas_<run>_a<attempt>`: una fila con estado `PROCESADO` y los conteos contra Gold.
 
@@ -135,9 +164,11 @@ Las dos tablas están vacías. DDL de referencia: `config/salidas_ml.sql`.
 | `sa-bvl-ml` | `roles/bigquery.dataViewer` (lee datos y la etiqueta `version_gold`) | dataset `gold_analytics` |
 | `sa-bvl-ml` | `roles/bigquery.dataEditor` | dataset `ml_analytics_staging` |
 | `sa-bvl-ml` | `roles/bigquery.dataEditor` **solo cuando se autorice la publicación final** | tablas `ml_predicciones_riesgo` y `ml_corridas_registro` |
-| `sa-bvl-ml` | lectura de objetos; creación sin borrado en `ml/modelos/` | `gs://bvl26-gold-7f3a9c/ml/` |
+| `sa-bvl-ml` | lectura de objetos; creación sin borrado en `ml/modelos/` y `ml/staging/` | `gs://bvl26-gold-7f3a9c/ml/` |
+| `sa-bvl-ml` | leer `authorizations/ml/` y `requests/recurrent/ml/`; crear (sin borrar ni sobrescribir) en `audit/ml/` | `gs://bvl26-control-7f3a9c` |
+| `sa-bvl-ml` | uso de la clave KMS de verificación (lo define Quality) | KMS |
 | `sa-bvl-orchestrator` | crear y consultar batches Dataproc + `roles/iam.serviceAccountUser` | `sa-bvl-ml` |
-| `sa-bvl-orchestrator` | crear en `requests/recurrent/ml/`; leer `authorizations/ml/` | `gs://bvl26-control-7f3a9c` |
+| `sa-bvl-orchestrator` | crear en `requests/recurrent/ml/`; leer `authorizations/ml/` y el manifiesto en `ml/codigo/` | `gs://bvl26-control-7f3a9c`, `gs://bvl26-gold-7f3a9c` |
 | `sa-bvl-quality` | escribir `authorizations/ml/…/authorization.json` + `.sig` | `gs://bvl26-control-7f3a9c` |
 | Red | subred de `southamerica-west1` con Private Google Access | requisito de Dataproc Serverless |
 
@@ -146,7 +177,9 @@ los roles de despliegue (ver `docs/despliegue/CLOUD_RUN_BACKEND.md`).
 
 ## 7. Evidencias
 
-- `docs/evidencias/pytest.txt`: 138 pruebas pasan. Cubren orquestación, reanudación, solicitud y autorización ML,
+- `docs/evidencias/pytest.txt`: 161 pruebas pasan. `tests/test_ejecucion_ml.py` cubre firma obligatoria, contenido,
+  procesamiento frente a publicación, paquete distinto, versiones Gold, intento repetido, caída y recuperación de jobs
+  por 409, job con error y modelo ya guardado. Cubren orquestación, reanudación, solicitud y autorización ML,
   F8, analítica, ML local y backend, más el rechazo de autorizaciones y recibos sin firma o con contenido incorrecto.
 - `docs/evidencias/ml_scoring_gold_real.json` y `.txt`: modo incremental (`--load-model`) sobre la copia de Gold real.
   - Reproduce F1 ALTO 0,6276.
@@ -157,7 +190,7 @@ los roles de despliegue (ver `docs/despliegue/CLOUD_RUN_BACKEND.md`).
 
 1. Piero y Quality ratifican `config/contrato_gold_ml_v1.json`, sobre todo las rutas `requests/` y `authorizations/ml/`.
 2. Liz otorga los permisos IAM del punto 6 y sube el paquete a `ml/codigo/commit=<commit>/`.
-3. En la primera corrida se debe verificar que la imagen 2.2 trae `google-cloud-bigquery`. Si falta, el job se detiene
-   en la verificación de versiones antes de leer o escribir nada.
+3. En la primera corrida se debe verificar que la imagen 2.2 trae `google-cloud-bigquery` y `google-cloud-storage`.
+   Si faltan, el job se detiene antes de leer o escribir nada.
 4. Primera corrida autorizada con `ML_MODEL_URI` vacía, que entrena el modelo oficial. Luego se fija
    `ML_MODEL_URI` con la ruta resultante.

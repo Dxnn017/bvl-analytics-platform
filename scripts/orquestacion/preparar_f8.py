@@ -333,18 +333,29 @@ def verificar_autorizacion_ml(client, *, run_id: str, attempt_id: str, verificad
                 signature=sig_ref, solicitud=sol_ref, emitida_por=doc.get("emitida_por"))
 
 
+def paquete_ml_desde_manifiesto(client, manifiesto_uri: str) -> dict:
+    """Fija el paquete ML desde su MANIFIESTO_RELEASE_ML.json publicado (generación + SHA): commit, SHA de los
+    archivos y de CADA módulo. El ejecutor compara esos SHA con el código que realmente ejecuta."""
+    raw, doc, ref = _leer_fijado(client, manifiesto_uri)
+    if doc is None or not isinstance(doc.get("modulos"), dict):
+        raise ValueError(f"Manifiesto del paquete ML inválido o inexistente: {manifiesto_uri}")
+    return dict(commit=doc.get("commit"), manifiesto=ref, archivos=doc.get("archivos"), modulos=doc["modulos"])
+
+
 def solicitar_autorizacion_ml(client, *, run_id: str, attempt_id: str, gold: dict, paquete: dict | None,
-                              ahora: datetime | None = None) -> dict:
+                              ahora: datetime | None = None, publicar: bool = False) -> dict:
     """Solicitud create-only para que Quality autorice ESTE intento ML (el resultado Gold no autoriza ML:
     ml_requires_separate_authorization). Fija el resultado Gold verificado, sus versiones y el paquete ML.
     La autorización debe citar el sha256 de esta solicitud (verificar_autorizacion_ml)."""
     if gold.get("estado") != "VERIFICADO":
         return dict(estado="GOLD_NO_VERIFICADO", run_id=run_id)
+    if not isinstance((paquete or {}).get("modulos"), dict):
+        return dict(estado="PAQUETE_ML_SIN_FIJAR", run_id=run_id, motivo="La solicitud debe fijar paquete_ml.modulos.")
     name = f"requests/recurrent/ml/run_id={run_id}/attempt_id={attempt_id}/request.json"
     doc = dict(schema_version="BVL-F8-SOLICITUD-AUTORIZACION-ML-CANDIDATO-v1", run_id=run_id, attempt_id=attempt_id,
                gold_resultado=gold.get("resultado"), gold_attempt_id=gold.get("attempt_id"),
                versiones_gold=gold.get("versiones_gold"), paquete_ml=paquete,
-               enable_final_gold_write=False, solicitado_utc=(ahora or datetime.now(timezone.utc)).isoformat(),
+               etapa="ml_publicacion" if publicar else "ml", enable_final_gold_write=publicar, solicitado_utc=(ahora or datetime.now(timezone.utc)).isoformat(),
                solicitante="bvl-ingesta-e2e", nota="Solicitud; no autoriza. Quality emite authorization.json/.sig.")
     raw = json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     blob = client.bucket(CONTROL).blob(name)

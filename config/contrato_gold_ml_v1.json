@@ -26,7 +26,7 @@
     }
   },
   "autorizacion_ml": {
-    "solicitud": "gs://bvl26-control-7f3a9c/requests/recurrent/ml/run_id={run_id}/attempt_id={ml_attempt_id}/request.json (create-only, la escribe el orquestador)",
+    "solicitud": "gs://bvl26-control-7f3a9c/requests/recurrent/ml/run_id={run_id}/attempt_id={ml_attempt_id}/request.json (create-only, la escribe el orquestador); fija paquete_ml desde ML_PAQUETE_MANIFIESTO_URI; publicar=true crea la solicitud de publicación (etapa ml_publicacion)",
     "autorizacion": "gs://bvl26-control-7f3a9c/authorizations/ml/run_id={run_id}/attempt_id={ml_attempt_id}/authorization.json + authorization.sig (los escribe y firma Quality)",
     "reanudacion": "la creación de authorization.sig dispara la reanudación del mismo run; el intento ML se reutiliza",
     "contenido_exigido": {
@@ -102,5 +102,17 @@
     "contenido": "run_id exacto, publicado true, emitida_por, silver_version = vigente en version_registry",
     "firma": "<recibo>.sig verificada con VERIFICADOR_QUALITY",
     "lectura": "fijada por generación + sha256"
+  },
+  "ejecutor_ml": {
+    "modulo": "scripts/integration/ejecucion_ml.py",
+    "verificacion_en_el_ejecutor": "authorization.json+.sig fijados; verificador de Quality (--verificador-quality / VERIFICADOR_QUALITY); procesamiento: etapa ml + enable_final_gold_write false; publicacion: etapa ml_publicacion + true",
+    "vinculo_paquete": "solicitud.paquete_ml.modulos (del MANIFIESTO_RELEASE_ML.json publicado) == SHA-256 LF de los módulos en ejecución; --gold == solicitud.versiones_gold",
+    "idempotencia": {
+      "claim": "gs://bvl26-control-7f3a9c/audit/ml/run_id={run_id}/attempt_id={attempt_id}/claim.json (create-only)",
+      "checkpoint": ".../reporte.json (create-only; carpeta Parquet de predicciones)",
+      "resultado": ".../result.json (create-only; si existe no se recalcula)",
+      "predicciones_parquet": "gs://bvl26-gold-7f3a9c/ml/staging/run_id={run_id}/attempt_id={attempt_id}/escritura={uuid}/",
+      "jobs_bigquery": "job_id determinista bvl_ml_{run}_a{attempt}_{carga_predicciones|conteos|registro|publicacion}; 409 -> get_job; job con error -> intento nuevo"
+    }
   }
 }

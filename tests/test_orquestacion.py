@@ -74,7 +74,7 @@ class GCS:
     def bucket(self, name):
         return Bucket(self, name)
 
-    def list_blobs(self, bucket, prefix=""):
+    def list_blobs(self, bucket, prefix="", max_results=None, **_):
         return [Blob(self, b, n) for (b, n) in sorted(self.obj) if b == bucket and n.startswith(prefix)]
 
     def poner(self, bucket, name, datos):
@@ -381,6 +381,7 @@ def _autorizar_ml(gcs, run, att, **cambio):
     return base
 
 
+PAQ = dict(commit="c0ffee", modulos={"scripts/processing/riesgo.py": "ab" * 32})
 GOLD_OK = dict(estado="VERIFICADO", attempt_id="gold-bvl-20261201T101500Z", ml_execution_allowed=False,
                versiones_gold={"mercado_valor_diario": "v02"}, resultado={"uri": "gs://x/r.json", "generation": "1"})
 
@@ -393,7 +394,7 @@ GOLD_OK = dict(estado="VERIFICADO", attempt_id="gold-bvl-20261201T101500Z", ml_e
 def test_autorizacion_ml_acredita_el_control_quality(cambio, motivo):
     gcs, run, att = GCS(), GOLD["run_id"], P.intento("ml", AHORA)
     assert P.verificar_autorizacion_ml(gcs, run_id=run, attempt_id=att)["estado"] == "PENDIENTE_AUTORIZACION_ML"
-    P.solicitar_autorizacion_ml(gcs, run_id=run, attempt_id=att, gold=GOLD_OK, paquete=None, ahora=AHORA)
+    P.solicitar_autorizacion_ml(gcs, run_id=run, attempt_id=att, gold=GOLD_OK, paquete=PAQ, ahora=AHORA)
     _autorizar_ml(gcs, run, att, **cambio)
     r = P.verificar_autorizacion_ml(gcs, run_id=run, attempt_id=att, verificador=VERIFICADOR, ahora=AHORA)
     assert r["estado"] == "NO_AUTORIZADO" and motivo in r["motivo"]
@@ -401,7 +402,7 @@ def test_autorizacion_ml_acredita_el_control_quality(cambio, motivo):
 
 def test_autorizacion_ml_exige_firma_verificada():
     gcs, run, att = GCS(), GOLD["run_id"], P.intento("ml", AHORA)
-    P.solicitar_autorizacion_ml(gcs, run_id=run, attempt_id=att, gold=GOLD_OK, paquete=None, ahora=AHORA)
+    P.solicitar_autorizacion_ml(gcs, run_id=run, attempt_id=att, gold=GOLD_OK, paquete=PAQ, ahora=AHORA)
     base = _autorizar_ml(gcs, run, att)
     assert "verificador" in P.verificar_autorizacion_ml(gcs, run_id=run, attempt_id=att, ahora=AHORA)["motivo"]
     gcs.poner(CONTROL, base + "authorization.sig", b"firma-falsa")
@@ -510,15 +511,32 @@ def test_solicitud_ml_create_only_y_reanudacion_reutiliza_intento():
                                        paquete=None)["estado"] == "GOLD_NO_VERIFICADO"
     assert P.ultimo_intento_ml(gcs, run_id=run)["estado"] == "SIN_INTENTOS"
     r = P.solicitar_autorizacion_ml(gcs, run_id=run, attempt_id="ml-bvl-20261201T102000Z", gold=gold,
-                                    paquete={"bvl_ml.zip": "5474"}, ahora=AHORA)
+                                    paquete=PAQ, ahora=AHORA)
     assert r["estado"] == "SOLICITADA"
     doc = gcs.json(CONTROL, f"requests/recurrent/ml/run_id={run}/attempt_id=ml-bvl-20261201T102000Z/request.json")
     assert doc["enable_final_gold_write"] is False and doc["gold_attempt_id"] == gold["attempt_id"]
     assert P.solicitar_autorizacion_ml(gcs, run_id=run, attempt_id="ml-bvl-20261201T102000Z", gold=gold,
-                                       paquete=None)["estado"] == "YA_SOLICITADA"
+                                       paquete=None)["estado"] == "PAQUETE_ML_SIN_FIJAR"
+    assert P.solicitar_autorizacion_ml(gcs, run_id=run, attempt_id="ml-bvl-20261201T102000Z", gold=gold,
+                                       paquete=PAQ)["estado"] == "YA_SOLICITADA"
     previo = P.ultimo_intento_ml(gcs, run_id=run)
     assert previo == dict(estado="SOLICITADO", run_id=run, attempt_id="ml-bvl-20261201T102000Z", intentos=1)
     assert P.verificar_autorizacion_ml(gcs, run_id=run, attempt_id=previo["attempt_id"])["estado"] == "PENDIENTE_AUTORIZACION_ML"
     _autorizar_ml(gcs, run, previo["attempt_id"])
     assert P.verificar_autorizacion_ml(gcs, run_id=run, attempt_id=previo["attempt_id"], verificador=VERIFICADOR,
                                        ahora=AHORA)["estado"] == "AUTORIZADO_VERIFICADO"
+
+
+def test_paquete_ml_se_fija_desde_el_manifiesto_publicado_y_publicacion_es_otra_solicitud():
+    gcs, run = GCS(), GOLD["run_id"]
+    uri = f"gs://bvl26-gold-7f3a9c/ml/codigo/commit=c0ffee/MANIFIESTO_RELEASE_ML.json"
+    with pytest.raises(ValueError):
+        P.paquete_ml_desde_manifiesto(gcs, uri)
+    gcs.poner("bvl26-gold-7f3a9c", uri.split("/", 3)[3], dict(commit="c0ffee", archivos={}, modulos=PAQ["modulos"]))
+    paq = P.paquete_ml_desde_manifiesto(gcs, uri)
+    assert paq["modulos"] == PAQ["modulos"] and paq["manifiesto"]["sha256"] and paq["commit"] == "c0ffee"
+    att = "ml-bvl-20261201T110000Z"
+    assert P.solicitar_autorizacion_ml(gcs, run_id=run, attempt_id=att, gold=GOLD_OK, paquete=paq, publicar=True,
+                                       ahora=AHORA)["estado"] == "SOLICITADA"
+    doc = gcs.json(CONTROL, f"requests/recurrent/ml/run_id={run}/attempt_id={att}/request.json")
+    assert doc["etapa"] == "ml_publicacion" and doc["enable_final_gold_write"] is True and doc["paquete_ml"]["modulos"]

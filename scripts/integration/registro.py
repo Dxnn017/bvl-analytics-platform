@@ -119,47 +119,10 @@ REGISTRY_SCHEMA = (("run_id", "STRING"), ("attempt_id", "STRING"), ("tipo_ejecuc
 
 
 def persist(preds, args, run_id, report):
+    """Persistencia LOCAL (SQLite). En GCP la hace scripts/integration/ejecucion_ml.py: autorización Quality
+    verificada, checkpoint y jobs BigQuery con job_id determinista."""
+    if args.env != "local":
+        raise RuntimeError("En gcp la persistencia la hace ejecucion_ml.Ejecucion.cargar_bigquery.")
     log = audit(args, run_id, report)
     final = log["estado"] == PUBLICADO
-    if args.env == "local":
-        local((r.asDict() for r in preds.collect()), args.db if final else args.staging_db, log)
-        return
-    from google.cloud import bigquery
-    proyecto = getattr(args, "project", "bvl-analytics-2026")
-    gold = f"{proyecto}.{getattr(args, 'gold_dataset', 'gold_analytics')}"
-    staging = getattr(args, "staging_dataset", f"{proyecto}.ml_analytics_staging")
-    client = bigquery.Client(project=proyecto, location=getattr(args, "region", "southamerica-west1"))
-    suf = sufijo(run_id, log["attempt_id"])
-    stage = f"{staging}.ml_pred_{suf}"
-    target, registry = f"`{gold}.{PRED}`", f"`{gold}.{RUN}`"
-    on = " AND ".join(f"t.{k}=s.{k}" for k in KEY)
-    diff = " OR ".join(f"t.{k} IS DISTINCT FROM s.{k}" for k in COMPARE)
-    sets = ",".join(f"{k}=s.{k}" for k in preds.columns if k not in KEY)
-    # Sin borrado posterior: staging expira por política del dataset (7 días) y sirve de evidencia.
-    # mode("errorifexists"): un (run_id, attempt_id) repetido falla en lugar de sobrescribir.
-    preds.write.format("bigquery").option("writeMethod", "direct").option("table", stage).mode("errorifexists").save()
-    params = [bigquery.ScalarQueryParameter(k, "FLOAT64" if isinstance(v, float) else
-              "TIMESTAMP" if k == "fecha_ejecucion_utc" else "STRING", v) for k, v in log.items()]
-    conteos = (f"SELECT {','.join('@'+k for k in log)},MIN(s.fecha_corte),MAX(s.fecha_corte),COUNT(*),"
-               f"COUNTIF(t.nemonico IS NULL),COUNTIF(t.nemonico IS NOT NULL AND ({diff})),"
-               f"COUNTIF(t.clase_predicha != s.clase_predicha AND ({diff})) "
-               f"FROM `{stage}` s LEFT JOIN {target} t ON {on}")
-    if final:
-        cols = ",".join(preds.columns)
-        sql = f"""
-        BEGIN TRANSACTION;
-        INSERT INTO {registry} ({','.join(log)},{','.join(COUNT_COLS)})
-        {conteos};
-        MERGE {target} t USING `{stage}` s ON {on}
-        WHEN MATCHED AND ({diff}) THEN UPDATE SET {sets}
-        WHEN NOT MATCHED THEN INSERT ({cols}) VALUES ({','.join('s.'+c for c in preds.columns)});
-        COMMIT TRANSACTION;
-        """
-        client.query(sql, job_config=bigquery.QueryJobConfig(query_parameters=params)).result()
-        return
-    fila = list(client.query(conteos, job_config=bigquery.QueryJobConfig(query_parameters=params)).result())[0]
-    valores = dict(zip((*log, *COUNT_COLS), fila.values()))
-    valores = {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in valores.items()}
-    schema = [bigquery.SchemaField(n, t) for n, t in REGISTRY_SCHEMA]
-    client.load_table_from_json([valores], f"{staging}.ml_corridas_{suf}", job_config=bigquery.LoadJobConfig(
-        schema=schema, write_disposition="WRITE_EMPTY", create_disposition="CREATE_IF_NEEDED")).result()
+    local((r.asDict() for r in preds.collect()), args.db if final else args.staging_db, log)

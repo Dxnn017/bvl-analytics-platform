@@ -16,7 +16,7 @@ Configuración por entorno (nunca desde la App):
     RELEASE_SILVER_REF       JSON {"commit","manifest_uri"} del release Silver ratificado
     VERIFICADOR_QUALITY      "paquete.modulo:funcion" que verifica la firma de la política (Quality)
     SILVER_PUBLICACION_URI_TEMPLATE, GOLD_RESULT_URI_TEMPLATE  rutas de los recibos oficiales con {run_id}
-    ML_PAQUETE_REF           JSON {"commit","zip_sha256","main_sha256","manifiesto_uri"} del paquete ML
+    ML_PAQUETE_MANIFIESTO_URI  gs://…/ml/codigo/commit=<commit>/MANIFIESTO_RELEASE_ML.json (fija el paquete en la solicitud)
 """
 from __future__ import annotations
 
@@ -125,12 +125,25 @@ def ultimo_intento_ml(run_id: str):
     return P.ultimo_intento_ml(storage(), run_id=run_id)
 
 
+class IntentoML(Intento):
+    publicar: bool = False
+
+
 @app.post("/solicitar-autorizacion-ml")
-def solicitar_ml(i: Intento):
-    """Re-verifica Gold aquí (no confía en lo que mande el workflow) y deja la solicitud ML create-only."""
+def solicitar_ml(i: IntentoML):
+    """Re-verifica Gold aquí (no confía en lo que mande el workflow) y deja la solicitud ML create-only, con el
+    paquete fijado desde su manifiesto publicado (ML_PAQUETE_MANIFIESTO_URI). publicar=true pide la
+    autorización de PUBLICACIÓN final (otro intento; el workflow solo pide procesamiento)."""
     gold = verificar_gold(i.run_id)
+    uri = os.getenv("ML_PAQUETE_MANIFIESTO_URI", "")
+    if not uri:
+        return JSONResponse(dict(estado="SIN_CONFIGURAR", motivo="Falta ML_PAQUETE_MANIFIESTO_URI."), status_code=422)
+    try:
+        paquete = P.paquete_ml_desde_manifiesto(storage(), uri)
+    except ValueError as exc:
+        return JSONResponse(dict(estado="PAQUETE_ML_INVALIDO", motivo=str(exc)), status_code=422)
     return P.solicitar_autorizacion_ml(storage(), run_id=i.run_id, attempt_id=i.attempt_id, gold=gold,
-                                       paquete=_ref_env("ML_PAQUETE_REF"))
+                                       paquete=paquete, publicar=i.publicar)
 
 
 @app.get("/verificar-autorizacion-ml")

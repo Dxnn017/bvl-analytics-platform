@@ -21,17 +21,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parents[2]
-MODULOS = (
-    "scripts/__init__.py",
-    "scripts/processing/__init__.py",
-    "scripts/processing/riesgo.py",
-    "scripts/processing/etiqueta.py",
-    "scripts/processing/versiones_gold.py",
-    "scripts/integration/__init__.py",
-    "scripts/integration/registro.py",
-    "scripts/ingestion/__init__.py",
-    "scripts/ingestion/muestra.py",
-)
+from scripts.integration.ejecucion_ml import MODULOS  # noqa: E402 - la misma lista que verifica el ejecutor
 ENTRYPOINT = '"""Entrypoint Dataproc Serverless del modelo de riesgo BVL (Spark MLlib)."""\n' \
              "from scripts.processing.riesgo import main\n\nif __name__ == \"__main__\":\n    main()\n"
 FECHA_FIJA = (2026, 1, 1, 0, 0, 0)

@@ -122,62 +122,13 @@ def test_versiones_gold_contra_metadatos(tmp_path):
     assert versiones_gold.oficiales_local(tmp_path) == dict.fromkeys(versiones_gold.TABLAS, "muestra1")
 
 
-class _Escritor:
-    def __init__(self, log):
-        self.log, self.opts = log, {}
-
-    def format(self, f):
-        self.log.append(("format", f)); return self
-
-    def option(self, k, v):
-        self.opts[k] = v; return self
-
-    def mode(self, m):
-        self.log.append(("mode", m)); return self
-
-    def save(self):
-        self.log.append(("save", self.opts["table"]))
-
-
-@pytest.mark.parametrize("final", [False, True])
-def test_persist_gcp_staging_sin_borrado(monkeypatch, final):
-    from google.cloud import bigquery
-    log, consultas, cargas = [], [], []
-
-    class Cliente:
-        def __init__(self, project=None, location=None):
-            pass
-
-        def query(self, sql, job_config=None):
-            consultas.append(sql)
-            fila = SimpleNamespace(values=lambda: [None] * 20)
-            return SimpleNamespace(result=lambda: [fila])
-
-        def load_table_from_json(self, filas, tabla, job_config=None):
-            cargas.append((tabla, job_config.write_disposition, filas))
-            return SimpleNamespace(result=lambda: None)
-
-        def delete_table(self, *a, **k):
-            raise AssertionError("staging no debe borrarse")
-
-    monkeypatch.setattr(bigquery, "Client", Cliente)
-    preds = SimpleNamespace(write=_Escritor(log), columns=["nemonico", "fecha_corte", "horizonte_dias", "modelo_version",
-                                                            "clase_predicha", "hash_features_entrada", *registro.VERS])
-    args = SimpleNamespace(env="gcp", version="rf-v1", gold=["a", "b", "c"], attempt_id="3", publicar_final=final,
-                           model="gs://bvl26-gold-7f3a9c/ml/modelos/rf-v1/r-1_attempt_3", project="bvl-analytics-2026",
-                           gold_dataset="gold_analytics", staging_dataset="bvl-analytics-2026.ml_analytics_staging",
-                           region="southamerica-west1")
+def test_persist_gcp_va_por_ejecucion_ml():
+    """En gcp la persistencia la hace ejecucion_ml (autorización verificada, checkpoint y jobs deterministas;
+    ver tests/test_ejecucion_ml.py): registro.persist ya no escribe en BigQuery."""
+    args = SimpleNamespace(env="gcp", version="rf-v1", gold=["a", "b", "c"], attempt_id="3", publicar_final=False)
     reporte = dict(modelo=dict(f1_alto=0.5, matriz=[]), baseline=dict(f1_alto=0.1, matriz=[]))
-    registro.persist(preds, args, "r-1", reporte)
-    assert ("mode", "errorifexists") in log
-    assert ("save", "bvl-analytics-2026.ml_analytics_staging.ml_pred_r_1_a3") in log
-    if final:
-        assert "MERGE `bvl-analytics-2026.gold_analytics.ml_predicciones_riesgo`" in consultas[0]
-        assert "BEGIN TRANSACTION" in consultas[0] and not cargas
-    else:
-        assert "MERGE" not in " ".join(consultas) and "INSERT" not in " ".join(consultas)
-        tabla, disposicion, filas = cargas[0]
-        assert tabla == "bvl-analytics-2026.ml_analytics_staging.ml_corridas_r_1_a3" and disposicion == "WRITE_EMPTY"
+    with pytest.raises(RuntimeError, match="ejecucion_ml"):
+        registro.persist(SimpleNamespace(), args, "r-1", reporte)
 
 
 def test_registro_local_attempts_y_migracion(tmp_path):
