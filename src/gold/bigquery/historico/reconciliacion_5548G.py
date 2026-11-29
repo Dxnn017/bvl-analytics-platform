@@ -65,8 +65,8 @@ def resumen_planes(ps):
     return {p:{k:{n:v[n] for n in ('job_id','sql_sha256','table','parameters')} for k,v in x.items()} for p,x in ps.items()}
 
 
-def documento(repo, raiz, q, inicio, fin):
-    commit = commit_limpio(repo)
+def documento(repo, raiz, q, inicio, fin, commit_historico=None):
+    commit = commit_historico or commit_limpio(repo)
     parents = subprocess.check_output(['git','rev-list','--parents','-n','1',commit],cwd=repo,text=True).split()
     require(parents == [commit,E], 'Cadena correctivo incompatible')
     base = anterior.alcance(repo,raiz,q,commit_historico=E)

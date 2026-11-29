@@ -459,6 +459,9 @@ class ConciliacionCloudIntegral:
 
         consultas.verificar()
 
+        if getattr(sesion, 'solo_recuperacion', False):
+            sesion.verificar_transferencia(consultas.transferencia)
+            sesion.revalidar()
         documento = {
             "status":
                 "STAGING_RECONCILIATION_PENDING_QUALITY",
@@ -505,6 +508,10 @@ class ConciliacionCloudIntegral:
             documento['continuity_authorization_sha256'] = sha(sesion._raw_cont)
             documento['continuity_signature_sha256'] = sha(sesion._sig_cont)
             documento['continuation_executor_commit'] = sesion.commit
+            if getattr(sesion, 'solo_recuperacion', False):
+                documento['original_query_authorization_sha256'] = sesion.intenciones_autorizacion_sha256
+                documento['new_query_jobs'] = 0
+                documento['new_load_jobs'] = 0
 
         ruta = (
             sesion.journal

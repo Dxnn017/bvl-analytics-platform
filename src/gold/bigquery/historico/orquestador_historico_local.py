@@ -115,8 +115,10 @@ def evidencia_staging(contexto, staging, cargas, inventario, conciliacion, token
         require(j['jobReference']=={'projectId':PROJECT,'location':REGION,'jobId':d['load_job_id']},'Job incompatible')
         require(j['status']['state']=='DONE' and not j['status'].get('errorResult'),'Job fallido')
         require(int(j['statistics']['load']['outputRows'])==ROWS[p],'Conteo incompatible')
-        from cargas_historicas_rest import comparar_load
-        comparar_load(staging['load_configs'][p]['load'], j['configuration']['load'])
+        from cargas_historicas_rest import verificar_identidad_config, verificar_conteo
+        config = staging['load_configs'][p]
+        verificar_identidad_config(j, d['load_job_id'], config)
+        verificar_conteo(j, ROWS[p], config, inventario)
     ids={x['id'] for x in facturacion if x['kind']=='LOAD'}
     require(ids=={staging['plans'][p]['load_job_id'] for p in PRODUCTS},'Inventario cargas incompatible')
     total=billing_total(facturacion)

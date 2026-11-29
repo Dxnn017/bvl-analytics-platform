@@ -268,11 +268,14 @@ class ConsultasHistoricas:
 
     def verificar(self):
 
-        self.sesion.revalidar()
-
-        self.sesion.verificar_transferencia(
-            self.transferencia
-        )
+        if getattr(self.sesion, 'solo_recuperacion', False):
+            self.sesion.renovar_credenciales()
+            self.sesion.verificar_reserva(self.transferencia['lock'])
+            self.sesion.verificar_current()
+            self.sesion.revalidar()
+        else:
+            self.sesion.revalidar()
+            self.sesion.verificar_transferencia(self.transferencia)
 
     def recuperar(self, jid):
 
@@ -407,7 +410,7 @@ class ConsultasHistoricas:
                   "maximum_bytes_billed": limite}
         if "parameters" in plan:
             result["parameters"] = plan["parameters"]
-            result["continuity_authorization_sha256"] = sha(self.sesion._raw_cont)
+            result["continuity_authorization_sha256"] = getattr(self.sesion, "intenciones_autorizacion_sha256", sha(self.sesion._raw_cont))
         return result
 
     def ejecutar(self, producto, tipo):
@@ -429,6 +432,7 @@ class ConsultasHistoricas:
 
         except NotFound:
 
+            require(not getattr(self.sesion, 'solo_recuperacion', False), 'JOB_EXISTENTE_AUSENTE_NO_REPRESENTAR: '+jid)
             require(
                 not marcador.exists(),
                 "Consulta incierta: no representar"
@@ -522,6 +526,8 @@ class ConsultasHistoricas:
 
         self.verificar()
 
+        if getattr(self.sesion, 'solo_recuperacion', False):
+            print('QUERY_RECOVERED_ONLY', producto, tipo, jid, flush=True)
         return {
             "job_id": jid,
             "status": "DONE",

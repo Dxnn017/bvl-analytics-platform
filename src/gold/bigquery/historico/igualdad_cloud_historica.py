@@ -502,33 +502,10 @@ class IgualdadHistorica:
             plan["load_job_id"]
         )
 
-        raw = job.to_api_repr()
-
-        require(
-            raw["status"]["state"] == "DONE"
-            and not raw["status"].get("errorResult")
-            and not raw["status"].get("errors"),
-            "Carga no confirmada"
-        )
-
-        require(
-            int(
-                raw["statistics"]["load"]["outputRows"]
-            ) == ROWS[producto],
-            "Conteo de carga incompatible"
-        )
-
-        config = self.consultas.staging[
-            "load_configs"
-        ][producto]["load"]
-
-        require(
-            all(
-                raw["configuration"]["load"].get(k) == v
-                for k, v in config.items()
-            ),
-            "Configuracion de carga incompatible"
-        )
+        from cargas_historicas_rest import recuperar_carga, verificar_conteo
+        config = self.consultas.staging["load_configs"][producto]
+        raw = recuperar_carga(self.sesion, job, plan["load_job_id"], config)
+        verificar_conteo(raw, ROWS[producto], config, self.consultas.transferencia["inventory"])
 
         self.consultas.verificar()
 
@@ -579,7 +556,10 @@ class IgualdadHistorica:
 
             for pagina in iterador.pages:
 
-                self.consultas.verificar()
+                if getattr(self.sesion, 'solo_recuperacion', False):
+                    self.sesion.renovar_credenciales()
+                else:
+                    self.consultas.verificar()
 
                 require(
                     iterador.total_rows == ROWS[producto],
@@ -639,6 +619,9 @@ class IgualdadHistorica:
             contrato,
         )
 
+        if getattr(self.sesion, 'solo_recuperacion', False):
+            self.sesion.verificar_transferencia(self.consultas.transferencia)
+            print('IGUALDAD_OK', producto, igualdad['filas_iguales'], flush=True)
         return {
             "igualdad": igualdad,
             "layout": layout,
