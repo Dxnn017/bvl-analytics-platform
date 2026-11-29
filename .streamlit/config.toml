@@ -1,0 +1,21 @@
+# Tema de la terminal de riesgo BVL (sin secretos: este archivo solo define apariencia).
+[theme]
+base = "dark"
+primaryColor = "#4a90d9"
+backgroundColor = "#0b0f14"
+secondaryBackgroundColor = "#10151c"
+textColor = "#d7dee7"
+font = "sans-serif"
+codeFont = "monospace"
+baseRadius = "small"
+borderColor = "#1e2733"
+showWidgetBorder = true
+
+[theme.sidebar]
+backgroundColor = "#0d1218"
+
+[client]
+toolbarMode = "minimal"
+
+[browser]
+gatherUsageStats = false

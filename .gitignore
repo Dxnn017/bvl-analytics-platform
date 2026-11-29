@@ -20,6 +20,13 @@ outputs/tmp/
 # Logs
 *.log
 
+# Streamlit: el tema se versiona, los secretos no
+.streamlit/secrets.toml
+
+# Web React: dependencias y build se regeneran con npm
+web/node_modules/
+web/dist/
+
 # IDE
 .vscode/
 .idea/

@@ -2,6 +2,7 @@
 import argparse
 import csv
 import json
+import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -12,9 +13,15 @@ from pyspark.ml.functions import vector_to_array
 from pyspark.sql import SparkSession, Window, functions as F
 
 from scripts.ingestion.muestra import TABLES, RATIOS
-from scripts.integration.registro import persist
+from scripts.integration.registro import persist, sufijo
+from scripts.processing import versiones_gold
+from scripts.processing.etiqueta import HORIZON, UMBRAL_ALTO, UMBRAL_MEDIO
 
-DATASET = "bvl-analytics-2026.gold_analytics"
+PROYECTO = "bvl-analytics-2026"
+DATASET = f"{PROYECTO}.gold_analytics"
+STAGING = f"{PROYECTO}.ml_analytics_staging"
+MODELOS_GCP = "gs://bvl26-gold-7f3a9c/ml/modelos"
+MODELOS_LOCAL = "outputs/tmp/modelos"
 FEATURES = ["retorno_diario_pct", "rango_intradia_pct", "dias_desde_cierre_anterior",
             "frecuencia_cotizacion_20d", "volatilidad_20d_pct", "monto_negociado",
             "tipo_cambio_venta", "embig_peru", "hhi_mercado_fecha", *RATIOS]
@@ -27,7 +34,8 @@ def inputs(spark, args):
             dictionary = {(r["producto"], r["columna"]): r["spark_type"] for r in csv.DictReader(handle)}
     for table in TABLES:
         if args.env == "gcp":
-            yield spark.read.format("bigquery").option("table", f"{DATASET}.{table}").load()
+            dataset = f"{getattr(args, 'project', PROYECTO)}.{getattr(args, 'gold_dataset', 'gold_analytics')}"
+            yield spark.read.format("bigquery").option("table", f"{dataset}.{table}").load()
         else:
             path = args.data / f"{table}.csv"
             with path.open(encoding="utf8") as handle:
@@ -62,8 +70,8 @@ def features(market, sab, firms):
         .withColumn("ultima_fecha", F.max("fecha").over(Window.partitionBy("nemonico")))
         .withColumn("label", F.when((F.date_add("fecha", HORIZON) <= F.col("ultima_fecha"))
                     & F.col("movimiento_futuro").isNotNull(),
-                    F.when(F.col("movimiento_futuro") >= 2.5, 2.0)
-                     .when(F.col("movimiento_futuro") >= 1, 1.0).otherwise(0.0)))
+                    F.when(F.col("movimiento_futuro") >= UMBRAL_ALTO, 2.0)
+                     .when(F.col("movimiento_futuro") >= UMBRAL_MEDIO, 1.0).otherwise(0.0)))
         .join(daily, "fecha", "left"))
     firms = firms.filter("apto_kpi_general AND fecha_ingesta IS NOT NULL").select(
         F.col("ruc").alias("empresa_ruc"), "fecha_fin_trimestre", "fecha_ingesta", "id_registro", *RATIOS)
@@ -89,6 +97,24 @@ def metrics(counts):
                 recall_alto=tp/actual if actual else 0, f1_alto=2*tp/(actual+predicted) if actual+predicted else 0)
 
 
+def verificar_gold(args):
+    """Detiene la corrida si --gold no coincide con las versiones oficiales (antes de leer datos)."""
+    if args.env == "gcp":
+        from google.cloud import bigquery
+        client = bigquery.Client(project=args.project, location=args.region)
+        oficiales = versiones_gold.oficiales_gcp(client, args.project, args.gold_dataset)
+    else:
+        oficiales = versiones_gold.oficiales_local(args.data)
+    return versiones_gold.verificar(args.gold, oficiales)
+
+
+def destino_modelo(args):
+    """<raíz>/<modelo_version>/<run_id>_attempt_<attempt_id>/ — nunca una ruta ya usada."""
+    sufijo(args.run_id, args.attempt_id)            # valida ambos identificadores
+    raiz = args.models_root or (MODELOS_GCP if args.env == "gcp" else MODELOS_LOCAL)
+    return f"{raiz.rstrip('/')}/{args.version}/{args.run_id}_attempt_{args.attempt_id}"
+
+
 def run(spark, args):
     data = features(*inputs(spark, args)).cache()
     train = data.filter((F.date_add("fecha", HORIZON) <= F.lit(args.split)) & F.col("label").isNotNull())
@@ -96,8 +122,15 @@ def run(spark, args):
     if len(classes) != 3:
         raise ValueError("El entrenamiento requiere ejemplos de las tres clases")
     majority = classes[0].label
-    imputed = [f"{c}_imputado" for c in FEATURES]
-    pipeline = Pipeline(stages=[Imputer(inputCols=FEATURES, outputCols=imputed, strategy="median"),
+    # Una variable sin ningún valor en el entrenamiento no aporta y el Imputer no puede calcular su
+    # mediana (p. ej. hhi_mercado_fecha si ninguna fecha tiene cobertura SAB COMPLETA): se excluye y se informa.
+    presentes = train.select([F.count(c).alias(c) for c in FEATURES]).first().asDict()
+    activas = [c for c in FEATURES if presentes[c] > 0]
+    excluidas = [c for c in FEATURES if presentes[c] == 0]
+    if args.load_model:
+        activas = FEATURES     # el modelo guardado define sus propias columnas
+    imputed = [f"{c}_imputado" for c in activas]
+    pipeline = Pipeline(stages=[Imputer(inputCols=activas, outputCols=imputed, strategy="median"),
         VectorAssembler(inputCols=imputed, outputCol="features"),
         RandomForestClassifier(seed=args.seed, numTrees=24, maxDepth=5)])
     if args.load_model:
@@ -106,21 +139,33 @@ def run(spark, args):
         model = JavaMLReader(PipelineModel).load(args.model)
     else:
         model = pipeline.fit(train.orderBy("fecha", "nemonico").coalesce(1))
-        model.write().save(args.model)
+        model.write().save(args.model)      # sin .overwrite(): falla si la ruta ya existe
     scored = model.transform(data.filter(F.col("fecha") > F.lit(args.split))).cache()
     test = scored.filter("label IS NOT NULL")
     model_metrics = metrics(test.groupBy("label", "prediction").count().collect())
     if not sum(map(sum, model_metrics["matriz"])):
         raise ValueError("Evaluación temporal vacía")
     baseline = metrics(test.withColumn("prediction", F.lit(majority)).groupBy("label", "prediction").count().collect())
-    report = dict(seed=args.seed, corte=args.split, clase_baseline=majority, modelo=model_metrics, baseline=baseline)
+    try:   # importancia de cada variable en el bosque (mismo orden que el VectorAssembler)
+        pesos = model.stages[-1].featureImportances.toArray().tolist()
+        importancias = sorted(({"feature": f, "importancia": float(w)} for f, w in zip(activas, pesos)),
+                              key=lambda x: -x["importancia"])
+    except (AttributeError, IndexError):
+        importancias = []
+    n_train = train.count()
+    report = dict(seed=args.seed, corte=args.split, clase_baseline=majority, modelo=model_metrics, baseline=baseline,
+                  run_id=args.run_id, attempt_id=args.attempt_id, modelo_uri=args.model,
+                  features=activas, features_excluidas=[] if args.load_model else excluidas,
+                  importancias=importancias, filas_entrenamiento=n_train, horizonte_dias=HORIZON,
+                  umbrales=dict(medio=UMBRAL_MEDIO, alto=UMBRAL_ALTO),
+                  algoritmo=dict(nombre="RandomForestClassifier", num_trees=24, max_depth=5, imputacion="mediana"))
     print(json.dumps(report))
     if args.env == "local":
-        path = Path("outputs/performance/evaluacion.json")
+        path = Path(args.evaluacion)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(report, indent=2), encoding="utf8")
     probs = vector_to_array("probability")
-    run_id = uuid4().hex
+    run_id = args.run_id
     preds = scored.select("nemonico", "ruc", F.col("fecha").alias("fecha_corte"),
         F.lit(HORIZON).alias("horizonte_dias"), F.col("prediction").cast("int").alias("clase_predicha"),
         F.array(*map(F.lit, ["BAJO", "MEDIO", "ALTO"]))[F.col("prediction").cast("int")].alias("etiqueta_riesgo"),
@@ -134,18 +179,49 @@ def run(spark, args):
     persist(preds, args, run_id, report)
 
 
-def main():
+def parse_args(argv=None):
     p = argparse.ArgumentParser()
     p.add_argument("--env", choices=["local","gcp"], default="local")
     p.add_argument("--data", type=Path, default=Path("data/sample"))
-    p.add_argument("--db", default="outputs/riesgo.sqlite")
+    p.add_argument("--db", default=os.getenv("ML_DB", "outputs/riesgo.sqlite"))
+    p.add_argument("--staging-db", default=os.getenv("ML_STAGING_DB", "outputs/tmp/ml_staging.sqlite"))
     p.add_argument("--split", default="2024-04-30")
-    p.add_argument("--model", required=True)
+    p.add_argument("--evaluacion", default=os.getenv("ML_EVALUACION", "outputs/performance/evaluacion.json"),
+                   help="Reporte de evaluación en local (no pisa el de la muestra si se indica otra ruta).")
+    p.add_argument("--model", help="Modelo a cargar (--load-model). Al entrenar se calcula bajo --models-root; "
+                                   "en local se admite una ruta explícita nueva.")
+    p.add_argument("--models-root", default=os.getenv("ML_MODELS_URI"))
     p.add_argument("--version", required=True)
     p.add_argument("--gold", nargs=3, required=True)
     p.add_argument("--load-model", action="store_true")
     p.add_argument("--seed", type=int, default=42)
-    args = p.parse_args()
+    p.add_argument("--run-id", default=os.getenv("BVL_RUN_ID") or uuid4().hex)
+    p.add_argument("--attempt-id", default=os.getenv("BVL_ATTEMPT_ID") or "1")
+    p.add_argument("--project", default=os.getenv("GCP_PROJECT", PROYECTO))
+    p.add_argument("--region", default=os.getenv("GCP_REGION", "southamerica-west1"))
+    p.add_argument("--gold-dataset", default=os.getenv("GOLD_DATASET", "gold_analytics"))
+    p.add_argument("--staging-dataset", default=os.getenv("ML_STAGING_DATASET", "ml_analytics_staging"))
+    p.add_argument("--enable-final-gold-write", choices=["true", "false"],
+                   default=os.getenv("ENABLE_FINAL_GOLD_WRITE", "false").strip().lower(),
+                   help="Lo fija el workflow (variable ENABLE_FINAL_GOLD_WRITE); nunca la App.")
+    args = p.parse_args(argv)
+    if "." not in args.staging_dataset:
+        args.staging_dataset = f"{args.project}.{args.staging_dataset}"
+    args.publicar_final = args.enable_final_gold_write in ("1", "true", "yes", "si", "sí")
+    if args.load_model and not args.model:
+        p.error("--load-model requiere --model")
+    if not args.load_model:
+        if args.model and args.env == "gcp":
+            p.error("En gcp el destino del modelo se calcula: <raíz>/<version>/<run_id>_attempt_<attempt_id>/")
+        args.model = args.model or destino_modelo(args)
+    if args.staging_dataset.split(".")[-1] != "ml_analytics_staging":
+        p.error("El staging ML debe ser el dataset ml_analytics_staging.")
+    return args
+
+
+def main():
+    args = parse_args()
+    verificar_gold(args)
     builder = SparkSession.builder.appName("BVL riesgo").config("spark.sql.session.timeZone","UTC")
     if args.env == "local":
         builder = builder.master("local[2]").config("spark.sql.shuffle.partitions","4")

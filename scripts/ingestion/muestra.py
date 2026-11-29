@@ -1,6 +1,7 @@
 """Genera dos snapshots Gold sintéticos deterministas en CSV."""
 import argparse
 import csv
+import json
 import math
 from datetime import date, timedelta
 from pathlib import Path
@@ -51,6 +52,8 @@ def generate(root, lot):
             writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
             writer.writeheader()
             writer.writerows(rows)
+    # Metadatos de versión que el pipeline verifica contra --gold antes de ejecutar.
+    (root / "versiones_gold.json").write_text(json.dumps({t: "muestra1" for t in TABLES}, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":

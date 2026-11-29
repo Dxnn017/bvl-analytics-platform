@@ -34,7 +34,146 @@ python -m scripts.processing.riesgo --env local --load-model --data outputs/tmp/
 python -m pytest -q
 ```
 
-Repetir el segundo comando registra otra ejecución con cero inserciones y actualizaciones. En la app, refrescar y seleccionar la última fecha para ver las nuevas cotizaciones. En la serie de SIM0, la corrección del 30 de mayo cambia el hash. `DATA_BACKEND=sample` es el valor predeterminado y `ML_DB` permite seleccionar otra base SQLite. Para una ubicación distinta, proporcionar también `--db` al pipeline.
+Repetir el segundo comando registra otra ejecución con cero inserciones y actualizaciones. En la app, pulsar «↻ Actualizar datos» (o recargar) y seleccionar la última fecha para ver las nuevas cotizaciones. En la serie de SIM0, la corrección del 30 de mayo cambia el hash. `DATA_BACKEND=sample` es el valor predeterminado y `ML_DB` permite seleccionar otra base SQLite. Para una ubicación distinta, proporcionar también `--db` al pipeline.
+
+### Web de análisis (React)
+
+Interfaz principal para la exposición: React + Vite, gráficos Recharts con cursor sincronizado entre paneles y animaciones con Motion (respeta «reducir movimiento» del sistema). Se alimenta de una API HTTP **de solo lectura** (`scripts/integration/api.py`, Starlette) que expone los mismos métodos de `scripts/integration/lectura.py`; por eso `DATA_BACKEND=sample|bigquery` funciona igual que en Streamlit y ninguna acción de la web entrena ni predice.
+
+Requiere Node.js 22+ (probado con 24). Con la muestra ya generada (ver abajo):
+
+```bash
+cd web && npm install && npm run build && cd ..
+python -m scripts.integration.api              # http://127.0.0.1:8000 (API + web compilada)
+```
+
+Desarrollo con recarga en caliente: dejar la API corriendo y, en otra terminal, `cd web && npm run dev` (http://localhost:5173, redirige `/api` al puerto 8000). Pruebas del frontend: `cd web && npm test`.
+
+Cuatro vistas: resumen del mercado, análisis por valor, seguimiento de alertas y **desempeño del modelo** (semáforo de confianza, precisión/recall explicados con ejemplos, lift frente al azar, matriz de los cuatro resultados con su impacto, tendencia semanal y acciones sugeridas; criterios provisionales visibles). Incluye guía de pasos, lectura rápida en lenguaje simple, glosario y tema claro/oscuro.
+
+Endpoints (GET): `/api/estado`, `/api/fechas`, `/api/nemonicos`, `/api/resumen`, `/api/serie`, `/api/alertas`, `/api/desempeno`, `/api/posterior`, `/api/corridas`; `POST /api/refrescar` vacía la caché de BigQuery. Los errores llegan como `{"error": "...", "tipo": "parametro|muestra|fuente"}` con 400/503 y se muestran en español; no hay cambio silencioso de origen.
+
+### Web de análisis (Streamlit)
+
+Versión alternativa en Python con las mismas tres vistas y reglas.
+
+La web solo **lee** resultados publicados: `ml_predicciones_riesgo`, `ml_corridas_registro` y las tablas Gold. Abrir una vista o cambiar un filtro nunca entrena ni predice. El código vive en `app.py` (presentación) y `scripts/integration/lectura.py` (adaptador con una interfaz común para los dos orígenes).
+
+**1. Generar la muestra** (una vez; requiere el entorno Spark descrito arriba):
+
+```bash
+python -m scripts.ingestion.muestra --lote 1
+python -m scripts.processing.riesgo --env local --model outputs/tmp/rf-v1 --version rf-v1 --gold muestra1 muestra1 muestra1
+python -m scripts.ingestion.muestra --lote 2 --dir outputs/tmp/lote2
+python -m scripts.processing.riesgo --env local --load-model --data outputs/tmp/lote2 --model outputs/tmp/rf-v1 --version rf-v1 --gold muestra1 muestra1 muestra1
+```
+
+**2. Abrir la web**
+
+```bash
+python -m scripts.integration.api                   # React (requiere npm run build en web/)
+python -m streamlit run app.py                      # alternativa Streamlit
+```
+
+**3. Elegir el backend**
+
+| Variable | Efecto |
+|---|---|
+| `DATA_BACKEND=sample` | SQLite del pipeline (`outputs/riesgo.sqlite` o `ML_DB`) + snapshot Gold CSV. Sin credenciales. En la barra lateral se elige el snapshot (lote 1 `data/sample`, lote 2 `outputs/tmp/lote2`, otros directorios de `outputs/tmp` o `GOLD_DIR`); por defecto se toma el más corto que cubre todos los cortes publicados y se avisa si el snapshot termina antes que las predicciones. |
+| `DATA_BACKEND=bigquery` | `bvl-analytics-2026.gold_analytics`, región `southamerica-west1`, credenciales predeterminadas del entorno (ADC, p. ej. `gcloud auth application-default login`). Mismo código de presentación. Si BigQuery falla se muestra el error; no se cambia a la muestra. |
+
+```powershell
+$env:DATA_BACKEND = "bigquery"; python -m streamlit run app.py
+```
+
+No guardar claves ni `secrets.toml` en el repositorio. `.streamlit/config.toml` solo define el tema.
+
+**Recorrido de la demo**: *Resumen del mercado* (última fecha seleccionada, valores evaluados, ALTO, HHI y tabla por score) → seleccionar una fila o «Analizar valor →» → *Análisis por valor* (precio y score alineados por fecha, monto, volatilidad y frecuencia) → «Ver seguimiento →» → *Seguimiento de alertas* (mayor |retorno| en los 5 días siguientes y resultado de la alerta).
+
+Reglas que aplica la web:
+
+- El cruce fija versión y horizonte y luego une `(nemonico, fecha_corte)` con `(nemonico, fecha)`; se valida una fila por valor y corte. No se rellenan días sin cotización: la línea de precio se corta en los días hábiles sin cierre.
+- La etiqueta observada reutiliza `scripts/processing/etiqueta.py`, la misma definición que usa el pipeline: ALTO si algún |retorno diario| ≥ 2,5 % en (corte, corte + 5 días calendario]; umbral provisional visible en la interfaz. Sin horizonte completo o sin retornos → «Pendiente de evaluación», excluido de precisión, recall, F1 y soporte. Con el lote 2 y todo el periodo, el seguimiento reproduce la evaluación de `evaluacion.json` (346 cortes, soporte 73, F1 0,777). Las métricas registradas por el pipeline (prueba temporal y baseline) se muestran aparte.
+- La proporción ALTO es conteo ALTO ÷ evaluados del mismo corte o periodo; no se promedian ratios, no se suman precios y los montos se muestran por día en su moneda (aviso si hay más de una).
+- `actividad_sab_diaria` se agrega por fecha antes de usarla. Si el HHI falta, no es único o la cobertura SAB no es COMPLETA y trazable, se muestra «Sin dato de cobertura suficiente».
+- En BigQuery cada lectura selecciona solo sus columnas y usa parámetros (`@version`, `@horizonte`, `@desde`, `@hasta`, `@fecha`, `@nemonico`). Los resultados se cachean 5 minutos; «↻ Actualizar datos» vacía la caché.
+
+**Pruebas**
+
+```bash
+python -m pytest -q
+```
+
+`tests/test_app.py` recorre las pantallas con Streamlit AppTest (navegación, versión y fecha, pendientes, lote 2, corrección al refrescar y repetición idempotente); `tests/test_lectura.py` cubre el cruce, la etiqueta y la cobertura; `tests/test_bigquery_adapter.py` usa un cliente BigQuery simulado. Si la carpeta temporal del sistema no es accesible, añadir `--basetemp=<carpeta>`.
+
+## Demo integral: App → Backend → Bronze → Silver → Gold → BigQuery → ML → App
+
+### Componentes
+
+| Capa | Archivo | Rol |
+|---|---|---|
+| Backend (FastAPI) | `backend/api.py` | `POST /api/ingesta/cotizaciones-json`, `GET /api/ingesta/estado/{run_id}`, `GET /api/indicadores/mercado`, `GET /api/ml/predicciones`, `GET /api/ml/metricas` (+ `/api/ingesta/validar`, `/api/salud`; documentación en `/docs`). |
+| Servicios reutilizables | `backend/servicios.py` | Misma lógica para FastAPI y Streamlit (en proceso o vía HTTP con `backend/cliente.py`). |
+| Ingesta | `backend/validacion.py`, `backend/almacen.py`, `backend/orquestacion.py` | Valida el JSON SMV (`Resultado`), deposita el original sin sobrescritura en `gs://<BRONZE_LANDING_BUCKET>/<prefijo>/run_id=<run_id>/cotizaciones_<sha256>.json` (o carpeta local) y dispara `INGESTION_WORKFLOW_NAME` con `run_id`. |
+| Orquestador local | `backend/orquestador_local.py` | Simula el workflow en modo `local`: Bronze → Silver → Quality → Gold (snapshot nuevo) → job ML con el mismo `run_id`/`attempt_id`. |
+| Lecturas | `backend/consultas.py`, `backend/indicadores.py` | BigQuery con `maximum_bytes_billed`, columnas explícitas y parámetros; time travel para «antes vs. después». |
+| App | `app_demo.py` | Pestañas: carga y trazabilidad, valor de negocio BVL, predicciones ML. Sin controles de publicación. |
+| Workflow (plantilla) | `workflows/ingesta_cotizaciones.yaml` | Contrato del argumento y del batch Dataproc Serverless 2.2 (no desplegado). |
+
+Estados por `run_id`: **EN_PROCESO** (workflow activo) · **RECHAZADO** (validación de entrada, Quality o falla, con motivo) · **PROCESADO** (Gold y ML en `ml_analytics_staging`) · **PUBLICADO** (corrida en `gold_analytics.ml_corridas_registro`). La App y el backend no escriben en Silver/Gold ni autorizan publicaciones: la publicación final la decide `ENABLE_FINAL_GOLD_WRITE` en el workflow/job ML (predeterminado `false`).
+
+### Variables de entorno
+
+| Variable | Predeterminado | Uso |
+|---|---|---|
+| `BVL_ENV` | `local` | `local` (carpetas + SQLite + orquestador local) o `gcp` (GCS + Workflows + BigQuery). |
+| `BRONZE_LANDING_BUCKET` / `BRONZE_LANDING_PREFIX` | — / `smv/cotizaciones/landing` | Landing autorizado (solo nombre del bucket). Obligatorio en `gcp`. |
+| `INGESTION_WORKFLOW_NAME` / `WORKFLOW_REGION` | — / `southamerica-west1` | Workflow a ejecutar. Obligatorio en `gcp`. |
+| `BQ_MAX_BYTES_BILLED` | `1000000000` | Tope por consulta (backend y adaptador `lectura.py`). |
+| `ENABLE_FINAL_GOLD_WRITE` | `false` | Solo lo lee el job ML: `true` ⇒ MERGE en Gold y estado PUBLICADO; `false` ⇒ solo staging (PROCESADO). |
+| `BVL_BACKEND_URL` | vacío | Si se define, Streamlit llama al backend por HTTP; si no, usa los servicios en proceso. |
+| `BVL_LOCAL_ROOT`, `BVL_GOLD_BASE_DIR`, `ML_DB`, `ML_STAGING_DB` | `outputs/tmp/plataforma_local`, `data/sample`, `outputs/riesgo.sqlite`, `outputs/tmp/ml_staging.sqlite` | Rutas del modo local. |
+| `LOCAL_ML_MODEL`, `LOCAL_ML_VERSION`, `LOCAL_ML_ENABLED`, `LOCAL_WORKFLOW_AUTORUN` | `outputs/tmp/rf-v1`, `rf-v1`, `true`, `true` | Job ML del orquestador local. Sin modelo, la etapa ML se omite y el lote queda PROCESADO. |
+
+### Pipeline ML alineado (Dataproc Serverless 2.2 LTS)
+
+- `--run-id` / `--attempt-id` (o `BVL_RUN_ID` / `BVL_ATTEMPT_ID`): el workflow propaga el `run_id` de la ingesta; `ml_corridas_registro` tiene una fila por `(run_id, attempt_id)` y nunca se sobrescribe.
+- Antes de iniciar Spark, `--gold` se compara con los metadatos oficiales (`scripts/processing/versiones_gold.py`): etiqueta `version_gold` de cada tabla en `gcp` (`GOLD_VERSION_LABEL`), `versiones_gold.json` del snapshot en local.
+- Al entrenar, el modelo se guarda en `gs://bvl26-gold-7f3a9c/ml/modelos/<modelo_version>/<run_id>_attempt_<attempt_id>/` (local: `outputs/tmp/modelos/...` o una `--model` nueva) sin `overwrite()`.
+- Staging en `bvl-analytics-2026.ml_analytics_staging` (`ml_pred_<run>_a<attempt>`, `ml_corridas_<run>_a<attempt>`), escritura `errorifexists`/`WRITE_EMPTY` y **sin borrado en `finally`**: expira por la política de 7 días del dataset.
+- **Cambio de comportamiento local:** sin `ENABLE_FINAL_GOLD_WRITE=true`, `riesgo.py --env local` publica en `ML_STAGING_DB` y no en `outputs/riesgo.sqlite`. Para reproducir los pasos anteriores de este README, definir `$env:ENABLE_FINAL_GOLD_WRITE = "true"` (afecta solo a la SQLite local).
+- `config/salidas_ml.sql` añade `attempt_id`, `metricas_json` y `modelo_uri` al registro (con `ALTER TABLE` de migración comentado).
+
+Ejemplo documental de batch (no ejecutar sin autorización):
+
+```bash
+gcloud dataproc batches submit pyspark scripts/processing/riesgo.py --version=2.2 --project=bvl-analytics-2026 --region=southamerica-west1 --service-account=sa-bvl-ml@bvl-analytics-2026.iam.gserviceaccount.com --py-files=bvl.zip -- --env gcp --load-model --model "gs://bvl26-gold-7f3a9c/ml/modelos/rf-v1/<run_id>_attempt_<n>" --version rf-v1 --gold "$V_MERCADO" "$V_SAB" "$V_EMPRESA" --run-id "$RUN_ID" --attempt-id 1 --enable-final-gold-write false
+```
+
+### Levantar la demo en local (PowerShell, desde la raíz)
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+$env:HADOOP_HOME = (Resolve-Path .venv/hadoop).Path; $env:Path = "$env:HADOOP_HOME\bin;$env:Path"
+$env:SPARK_HOME = (Resolve-Path .venv/Lib/site-packages/pyspark).Path; $env:SPARK_LOCAL_IP = '127.0.0.1'
+$env:PYSPARK_PYTHON = (Get-Command python).Source
+$env:BVL_ENV = "local"; $env:ENABLE_FINAL_GOLD_WRITE = "true"   # true solo en local para ver PUBLICADO
+python -m scripts.ingestion.muestra --lote 1                      # una vez
+python -m scripts.processing.riesgo --env local --model outputs/tmp/rf-v1 --version rf-v1 --gold muestra1 muestra1 muestra1   # una vez (ruta nueva)
+python -m backend.api                                             # terminal 1 → http://127.0.0.1:8080/docs
+```
+
+```powershell
+# terminal 2
+.\.venv\Scripts\Activate.ps1
+$env:BVL_BACKEND_URL = "http://127.0.0.1:8080"
+python -m streamlit run app_demo.py                               # http://localhost:8501
+```
+
+En la pestaña 1, descargar «JSON de ejemplo» (o un JSON SMV real con valores presentes en Gold), validarlo, enviarlo y pulsar «↻ Actualizar estado» hasta ver PROCESADO/PUBLICADO; las pestañas 2 y 3 se vuelven a consultar al cambiar el estado. Para GCP: `BVL_ENV=gcp`, `BRONZE_LANDING_BUCKET`, `INGESTION_WORKFLOW_NAME` y ADC de `sa-bvl-app` (sin ejecutar aún: pendiente de autorización IAM).
+
+Pruebas: `python -m pytest -q` (`tests/test_backend.py`, `tests/test_gcp_contratos.py`, `tests/test_app_demo.py` cubren carga válida, rechazo, seguimiento por `run_id`, refresco tras la ingesta y los contratos GCP con clientes simulados).
 
 ### Contrato Gold–ML
 
@@ -72,8 +211,32 @@ Las actualizaciones usan el mismo comando con `--load-model`. Streamlit usa `DAT
 
 | Identidad | Acceso requerido |
 |---|---|
-| App | Crear jobs de consulta en el proyecto y leer exclusivamente las dos tablas ML. |
+| App | Crear jobs de consulta en el proyecto y leer las dos tablas ML, `mercado_valor_diario` y `actividad_sab_diaria` (solo lectura). |
 | Cuenta del job Spark | Lectura de las tres Gold, sesiones de Storage Read en el proyecto, creación de jobs y lectura/escritura de las dos salidas. La tabla intermedia ml_stage por corrida requiere creación, escritura, lectura y eliminación en el dataset. Restringir el acceso al prefijo de modelos y a los artefactos del job en GCS. |
 | Operador de clúster existente | Enviar y consultar jobs, usar el clúster designado y depositar el paquete de trabajo en el bucket de staging. |
 
 Consultar las referencias de [Storage Read](https://docs.cloud.google.com/bigquery/docs/reference/storage), [roles BigQuery](https://docs.cloud.google.com/bigquery/docs/access-control) y [permisos Dataproc](https://docs.cloud.google.com/managed-spark/docs/concepts/iam/iam).
+
+### Recorrido de la exposición y recepción local
+
+Abrir la aplicación React con el backend local desde la raíz del proyecto:
+
+```powershell
+cd web
+npm.cmd run build
+cd ..
+$env:DATA_BACKEND = "sample"
+.\.venv\Scripts\python -m scripts.integration.api
+```
+
+En http://127.0.0.1:8000, Inicio resume el corte, Mercado explora precios históricos y Empresas muestra informes Gold disponibles a esa fecha. Predicciones compara las alertas con los resultados posteriores y la línea base. El conector BigQuery usa las tablas del dataset configurado y consultas parametrizadas. La verificación de esta entrega se hace en local.
+
+**Demostración verificable hoy.** En Cargar datos, descargar el CSV de práctica, validarlo y abrir Seguimiento. Repetir el mismo archivo conserva el identificador de recepción. Repetir una fila dentro del archivo provoca un rechazo con su número de registro. La vista previa grafica cierres del archivo. El panel principal consulta exclusivamente las fuentes Gold y ML publicadas.
+
+La recepción conserva los bytes originales, SHA-256, hora UTC, tiempo de validación, errores y solicitud en SQLite. Por defecto se guarda en `outputs/tmp/recepcion`; `BVL_RECEPCION_DIR` permite elegir un directorio persistente. La demo HTTP escucha en loopback y admite archivos UTF-8 de hasta 16 MiB. Mantener la recepción local antes de habilitar autenticación de usuarios para cualquier despliegue compartido.
+
+**Integración con el equipo de ingesta.** El lanzador de cotizaciones disponible en `origin/main:scripts/pipeline/ejecutar_incremental.sh` permite planificar. El formato de origen documentado es JSON SMV con un arreglo Resultado. Los CSV se validan y quedan en recepción. Con una bandeja local expresamente acordada, el operador puede configurar `BVL_BANDEJA_SMV_LOCAL` apuntando a un directorio existente. Al solicitar un JSON válido, se entrega el original atómicamente como `cotizaciones_<sha256>.json`. El receptor del equipo se encarga de ingresarlo por Bronze. Sin bandeja, la solicitud permanece registrada. La entrega no acredita ejecución.
+
+Para seguimiento, `BVL_AUDITORIA_COTIZACIONES` apunta al directorio de confianza con las auditorías JSON del procesador de Daniela. La API vincula la ruta Bronze exacta con el SHA-256 del original y muestra el run del procesador, nuevas, corregidas, repetidas y sin cambios. Un informe de staging sigue figurando como staging. La interfaz actualiza solicitudes pendientes cada 15 segundos. No hay autorización remota ni estados deducidos del reloj.
+
+**Para la demo integral pendiente:** acordar con Daniela el receptor autorizado y la correspondencia cuando Bronze informe un directorio o glob; con Quality, la evidencia de aprobación del lote; con Piero, la publicación Gold y sus versiones; y con Liz, la autorización de BigQuery. Correlacionar esas evidencias con la corrida ML antes de atribuir cambios en el panel a un archivo cargado. Hasta entonces, la prueba incremental Gold→ML de los lotes de muestra y la recepción web son demostraciones independientes.

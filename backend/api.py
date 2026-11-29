@@ -1,0 +1,185 @@
+"""API FastAPI del backend BVL.
+
+    python -m backend.api                         # web React en http://127.0.0.1:8080 · docs en /docs
+
+Sirve la web React compilada (web/dist) y estos endpoints:
+    GET  /api/salud
+    GET  /api/{estado,resumen,serie,alertas,desempeno,empresas,...}   lecturas de la web React
+    POST /api/ingesta/validar                  validación previa, no deposita nada
+    POST /api/ingesta/cotizaciones-json        valida, deposita en landing, dispara el workflow
+    GET  /api/ingesta/estado/{run_id}          EN_PROCESO | RECHAZADO | PROCESADO | PUBLICADO
+    GET  /api/indicadores/mercado              Gold mercado + SAB, antes vs. después de una ingesta
+    GET  /api/analitica/{mercado|sab|empresas} analítica descriptiva Gold por periodo
+    GET  /api/ml/predicciones                  ml_predicciones_riesgo (nemonico, fecha_corte, run_id)
+    GET  /api/ml/metricas                      ml_corridas_registro + métricas por clase y baseline
+Ningún endpoint escribe en Silver/Gold ni autoriza publicaciones.
+En GCP se despliega con la cuenta sa-bvl-app y acceso autenticado (IAM); no se expone sin autenticación.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+
+from pathlib import Path
+
+from fastapi import FastAPI, File, Query, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+
+from backend import servicios as S
+from backend.config import ErrorConfiguracion
+from scripts.integration import api as W
+from scripts.integration import lectura as L
+from scripts.integration.api import limpiar
+
+DIST = Path(__file__).resolve().parents[1] / "web" / "dist"
+
+
+def _json(cuerpo, status=200):
+    return JSONResponse(limpiar(cuerpo), status_code=status, headers={"Cache-Control": "no-store"})
+
+
+def crear_app(servicio: S.ServicioBackend | None = None, vistas: W.Servicio | None = None) -> FastAPI:
+    app = FastAPI(title="BVL Analytics · Backend", version="1.0",
+                  description="Ingesta JSON SMV, seguimiento por run_id, indicadores Gold y resultados ML.")
+    estado = {"servicio": servicio}
+
+    def srv() -> S.ServicioBackend:
+        if estado["servicio"] is None:
+            estado["servicio"] = S.ServicioBackend()
+        return estado["servicio"]
+
+    errores = ((S.ErrorParametro, 400, "parametro"), (S.NoEncontrado, 404, "no_encontrado"),
+               (ErrorConfiguracion, 503, "configuracion"), (L.MuestraNoGenerada, 503, "muestra"),
+               (L.ErrorFuente, 503, "fuente"), (S.ErrorOrquestacion, 502, "workflow"))
+    for tipo, codigo, etiqueta in errores:
+        def manejador(request: Request, exc, codigo=codigo, etiqueta=etiqueta):
+            return _json(dict(error=str(exc), tipo=etiqueta), codigo)
+        app.add_exception_handler(tipo, manejador)
+
+    async def leer(archivo: UploadFile) -> bytes:
+        limite = srv().cfg.limite_bytes
+        datos = await archivo.read(limite + 1)
+        if len(datos) > limite:
+            raise S.ErrorParametro(f"El límite por archivo es {limite // (1024 * 1024)} MiB.")
+        return datos
+
+    def nombre(archivo: UploadFile) -> str:
+        n = (archivo.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+        if not n or len(n) > 200:
+            raise S.ErrorParametro("Nombre de archivo inválido.")
+        return n
+
+    lectura = {"servicio": vistas}
+
+    def vistas_srv() -> W.Servicio:
+        """Lecturas de la web React (riesgo, series, alertas, empresas) sobre la misma fuente del backend."""
+        if lectura["servicio"] is None:
+            cfg = srv().cfg
+            if cfg.ml_local:            # predicciones locales sobre Gold real hasta la publicación oficial
+                from backend.ml_local import ServicioMLLocal
+                lectura["servicio"] = ServicioMLLocal(cfg.ml_local)
+            else:
+                lectura["servicio"] = W.Servicio("bigquery" if cfg.lee_bigquery else "sample")
+        return lectura["servicio"]
+
+    @app.get("/api/salud")
+    def salud():
+        return _json(dict(ok=True, web=(DIST / "index.html").is_file(), **srv().configuracion()))
+
+    def lectura_web(nombre):
+        def endpoint(request: Request):
+            try:
+                s = vistas_srv()
+            except L.ErrorFuente as exc:
+                return _json(dict(error=str(exc), tipo="fuente"), 503)
+            status, cuerpo = W.responder(s, nombre, dict(request.query_params))
+            return JSONResponse(cuerpo, status_code=status, headers={"Cache-Control": "no-store"})
+        endpoint.__name__ = f"web_{nombre}"
+        return endpoint
+
+    for n in W.RUTAS:
+        app.add_api_route(f"/api/{n}", lectura_web(n), methods=["GET"], tags=["web (solo lectura)"])
+
+    @app.post("/api/refrescar", tags=["web (solo lectura)"])
+    def refrescar():
+        """Vacía la caché de lecturas; no reentrena, no predice, no escribe."""
+        if lectura["servicio"] is not None:
+            lectura["servicio"].refrescar()
+        srv().__dict__.pop("_cache_analitica", None)
+        return _json(dict(ok=True))
+
+    @app.post("/api/ingesta/validar")
+    async def validar(archivo: UploadFile = File(...)):
+        return _json(srv().validar(await leer(archivo), nombre(archivo)))
+
+    @app.post("/api/ingesta/cotizaciones-json")
+    async def cargar(archivo: UploadFile = File(...)):
+        datos = await leer(archivo)
+        r = srv().cargar_cotizaciones(datos, nombre(archivo))
+        if r["estado"] == S.RECHAZADO and not r.get("ejecucion"):
+            return _json(r, 422)
+        return _json(r, 200 if r.get("repetido") else 202)
+
+    @app.get("/api/ingesta/estado/{run_id}")
+    def estado_ingesta(run_id: str):
+        return _json(srv().estado(run_id))
+
+    @app.get("/api/indicadores/mercado")
+    def indicadores(desde: str | None = None, hasta: str | None = None, nemonicos: str | None = None,
+                    run_id: str | None = None, dias: int = Query(90, ge=1, le=3650), moneda: str | None = None):
+        return _json(srv().indicadores_mercado(desde, hasta, nemonicos, run_id, dias, moneda))
+
+    @app.get("/api/analitica/empresas/serie")
+    def analitica_empresas_serie(empresas: str):
+        """Evolución trimestral (ingresos, utilidad, ROE, margen, endeudamiento…) de hasta 4 empresas por RUC."""
+        return _json(srv().serie_empresas(empresas))
+
+    @app.get("/api/analitica/{tema}")
+    def analitica(tema: str, desde: str | None = None, hasta: str | None = None):
+        """Analítica descriptiva Gold: mercado (actividad, amplitud, distribución, riesgo-retorno),
+        sab (concentración e intermediarios) o empresas (rentabilidad y endeudamiento)."""
+        return _json(srv().analitica(tema, desde, hasta))
+
+    @app.get("/api/ml/predicciones")
+    def predicciones(nemonico: str | None = None, fecha_corte: str | None = None, run_id: str | None = None,
+                     modelo_version: str | None = None, limite: int = Query(500, ge=1, le=5000)):
+        return _json(srv().predicciones(nemonico, fecha_corte, run_id, modelo_version, limite))
+
+    @app.get("/api/ml/metricas")
+    def metricas(run_id: str | None = None, modelo_version: str | None = None):
+        return _json(srv().metricas(run_id, modelo_version))
+
+    # ------------------------------------------------------------ web React compilada (web/dist)
+    if (DIST / "assets").is_dir():
+        app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
+
+    @app.get("/{ruta:path}", include_in_schema=False)
+    def web(ruta: str):
+        if ruta.startswith("api/"):
+            return _json(dict(error=f"No existe el endpoint /{ruta}.", tipo="no_encontrado"), 404)
+        archivo = (DIST / ruta).resolve()
+        if ruta and archivo.is_file() and DIST.resolve() in archivo.parents:
+            return FileResponse(archivo)
+        if (DIST / "index.html").is_file():
+            return FileResponse(DIST / "index.html", headers={"Cache-Control": "no-cache"})
+        return RedirectResponse("/docs")
+
+    return app
+
+
+app = crear_app()
+
+
+def main():
+    p = argparse.ArgumentParser(description="Backend BVL (FastAPI)")
+    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--port", type=int, default=int(os.getenv("PORT", "8080")))
+    a = p.parse_args()
+    import uvicorn
+    print(f"BVL backend · BVL_ENV={os.getenv('BVL_ENV', 'local')} · http://{a.host}:{a.port}/docs")
+    uvicorn.run("backend.api:app", host=a.host, port=a.port, log_level="info")
+
+
+if __name__ == "__main__":
+    main()
