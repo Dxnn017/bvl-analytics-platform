@@ -1,0 +1,154 @@
+{
+  "status": "CANDIDATE_NOT_GRANTED",
+  "project": "bvl-analytics-2026",
+  "region": "southamerica-west1",
+  "execution_authorized": false,
+  "release_authorized": false,
+  "window": "NEW_EXPLICIT_QUALITY_WINDOW_MAX_120_MINUTES",
+  "token_lifetime_seconds": 900,
+  "grants": [
+    {
+      "principal": "sa-bvl-bigquery@bvl-analytics-2026.iam.gserviceaccount.com",
+      "permissions": [
+        "bigquery.jobs.create"
+      ],
+      "resources": [
+        "bvl-analytics-2026"
+      ]
+    },
+    {
+      "principal": "sa-bvl-bigquery@bvl-analytics-2026.iam.gserviceaccount.com",
+      "permissions": [
+        "bigquery.tables.getData"
+      ],
+      "resources": [
+        "bvl-analytics-2026.gold_analytics_staging.actividad_sab_diaria_hist_bq_hist_20261128_067ad9ef",
+        "bvl-analytics-2026.gold_analytics_staging.empresa_trimestre_hist_bq_hist_20261128_067ad9ef",
+        "bvl-analytics-2026.gold_analytics_staging.mercado_valor_diario_hist_bq_hist_20261128_067ad9ef",
+        "bvl-analytics-2026.gold_analytics.actividad_sab_diaria",
+        "bvl-analytics-2026.gold_analytics.empresa_trimestre",
+        "bvl-analytics-2026.gold_analytics.mercado_valor_diario",
+        "bvl-analytics-2026.gold_analytics_control.product_versions_v2",
+        "bvl-analytics-2026.gold_analytics_control.version_history_v2",
+        "bvl-analytics-2026.gold_analytics_control.historical_batches_v2",
+        "bvl-analytics-2026.gold_analytics_control.incremental_batches_v2"
+      ]
+    },
+    {
+      "principal": "sa-bvl-bigquery@bvl-analytics-2026.iam.gserviceaccount.com",
+      "permissions": [
+        "bigquery.tables.updateData"
+      ],
+      "resources": [
+        "bvl-analytics-2026.gold_analytics.actividad_sab_diaria",
+        "bvl-analytics-2026.gold_analytics.empresa_trimestre",
+        "bvl-analytics-2026.gold_analytics.mercado_valor_diario",
+        "bvl-analytics-2026.gold_analytics_control.product_versions_v2",
+        "bvl-analytics-2026.gold_analytics_control.version_history_v2",
+        "bvl-analytics-2026.gold_analytics_control.historical_batches_v2"
+      ]
+    },
+    {
+      "principal": "sa-bvl-recovery@bvl-analytics-2026.iam.gserviceaccount.com",
+      "permissions": [
+        "bigquery.jobs.get",
+        "bigquery.jobs.list",
+        "bigquery.jobs.listAll"
+      ],
+      "resources": [
+        "bvl-analytics-2026"
+      ]
+    },
+    {
+      "principal": "sa-bvl-recovery@bvl-analytics-2026.iam.gserviceaccount.com",
+      "permissions": [
+        "bigquery.tables.get"
+      ],
+      "resources": [
+        "bvl-analytics-2026.gold_analytics_staging.actividad_sab_diaria_hist_bq_hist_20261128_067ad9ef",
+        "bvl-analytics-2026.gold_analytics_staging.empresa_trimestre_hist_bq_hist_20261128_067ad9ef",
+        "bvl-analytics-2026.gold_analytics_staging.mercado_valor_diario_hist_bq_hist_20261128_067ad9ef",
+        "bvl-analytics-2026.gold_analytics.actividad_sab_diaria",
+        "bvl-analytics-2026.gold_analytics.empresa_trimestre",
+        "bvl-analytics-2026.gold_analytics.mercado_valor_diario",
+        "bvl-analytics-2026.gold_analytics_control.product_versions_v2",
+        "bvl-analytics-2026.gold_analytics_control.version_history_v2",
+        "bvl-analytics-2026.gold_analytics_control.historical_batches_v2",
+        "bvl-analytics-2026.gold_analytics_control.incremental_batches_v2"
+      ]
+    },
+    {
+      "principal": "sa-bvl-recovery@bvl-analytics-2026.iam.gserviceaccount.com",
+      "permissions": [
+        "bigquery.tables.getData"
+      ],
+      "resources": [
+        "bvl-analytics-2026.gold_analytics.actividad_sab_diaria",
+        "bvl-analytics-2026.gold_analytics.empresa_trimestre",
+        "bvl-analytics-2026.gold_analytics.mercado_valor_diario",
+        "bvl-analytics-2026.gold_analytics_control.product_versions_v2",
+        "bvl-analytics-2026.gold_analytics_control.version_history_v2",
+        "bvl-analytics-2026.gold_analytics_control.historical_batches_v2",
+        "bvl-analytics-2026.gold_analytics_control.incremental_batches_v2"
+      ]
+    },
+    {
+      "principal": "sa-bvl-recovery@bvl-analytics-2026.iam.gserviceaccount.com",
+      "permissions": [
+        "storage.objects.get"
+      ],
+      "resources": [
+        "projects/_/buckets/bvl26-control-7f3a9c/objects/locks/bigquery/gold_analytics.lock",
+        "projects/_/buckets/bvl26-control-7f3a9c/objects/version_registry/gold/current.json"
+      ]
+    },
+    {
+      "principal": "sa-bvl-quality@bvl-analytics-2026.iam.gserviceaccount.com",
+      "permissions": [
+        "cloudkms.cryptoKeyVersions.useToSign",
+        "cloudkms.cryptoKeyVersions.viewPublicKey"
+      ],
+      "resources": [
+        "projects/bvl-analytics-2026/locations/southamerica-west1/keyRings/bvl-bronze-release-329c/cryptoKeys/quality-approved-signer"
+      ],
+      "note": "Existing signer; key-level binding, operation pinned to accredited version 1. No new grant if effective."
+    },
+    {
+      "principal": "QUALITY_APPROVED_OPERATOR",
+      "permissions": [
+        "iam.serviceAccounts.getAccessToken"
+      ],
+      "resources": [
+        "sa-bvl-bigquery@bvl-analytics-2026.iam.gserviceaccount.com",
+        "sa-bvl-recovery@bvl-analytics-2026.iam.gserviceaccount.com"
+      ]
+    }
+  ],
+  "release_only_after_verified_final_and_separate_signature": {
+    "principal": "SA_LIBERADORA_INDEPENDIENTE_POR_DEFINIR",
+    "permissions": [
+      "storage.objects.get",
+      "storage.objects.delete"
+    ],
+    "resources": [
+      "projects/_/buckets/bvl26-control-7f3a9c/objects/locks/bigquery/gold_analytics.lock"
+    ],
+    "generation_match": "1795928778892506",
+    "window_max_minutes": 30,
+    "operator": "OAUTH_OPERATOR_INDEPENDENT_OF_PIERO",
+    "operator_permissions": [
+      "iam.serviceAccounts.getAccessToken"
+    ],
+    "operator_token_targets": [
+      "APPROVED_RELEASE_SA",
+      "sa-bvl-recovery@bvl-analytics-2026.iam.gserviceaccount.com"
+    ],
+    "recovery_access": "renew read-only if needed"
+  },
+  "notes": [
+    "No DDL, no table create/delete, no GCS writes for FINAL.",
+    "Apply table-specific bindings and exact-object IAM conditions plus expiration. Verify actual effective grants including inherited permissions and revoke broader historical writer grants.",
+    "bigquery.tables.updateData also permits other DML; SQL signature, sole writer and temporary revocation required.",
+    "No automatic permission grants."
+  ]
+}
