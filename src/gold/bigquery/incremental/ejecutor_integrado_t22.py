@@ -292,3 +292,118 @@ def construir_guardias_bigquery(
         verificar(p, operacion, raw)
 
     return autorizar_carga, autorizar_consulta
+
+
+def invocar_bigquery_supervisado(
+    storage_cliente,
+    bigquery_cliente,
+    evento,
+    parametros,
+    referencia,
+    consultas,
+    configuracion_commit,
+    autorizacion_raw,
+    firma,
+    pem,
+    contexto,
+    exclusion,
+    maximum_bytes_billed,
+):
+    try:
+        preparacion = preparar_ejecucion(
+            evento,
+            parametros,
+            autorizacion_raw,
+            firma,
+            pem,
+            contexto,
+        )
+
+        configuraciones = construir_configuraciones(
+            parametros,
+            referencia,
+            consultas,
+            configuracion_commit,
+        )
+
+        validar_configuraciones_firmadas(
+            configuraciones,
+            contexto,
+        )
+
+        verificar_exclusion_integrada(
+            storage_cliente,
+            preparacion,
+            exclusion,
+        )
+
+        if (
+            type(maximum_bytes_billed) is not int
+            or maximum_bytes_billed <= 0
+        ):
+            raise PermissionError("Presupuesto incompatible")
+
+        for op in OPERACIONES - {"load"}:
+            limite = int(
+                configuraciones[op]["query"][
+                    "maximumBytesBilled"
+                ]
+            )
+
+            if limite > maximum_bytes_billed:
+                raise PermissionError(
+                    "Limite excedido: " + op
+                )
+
+        autorizar_carga, autorizar_consulta = (
+            construir_guardias_bigquery(
+                storage_cliente,
+                evento,
+                parametros,
+                referencia,
+                configuraciones,
+                autorizacion_raw,
+                firma,
+                pem,
+                contexto,
+                exclusion,
+            )
+        )
+
+        resultado = _ejecutar_secuencia_supervisada(
+            storage_cliente,
+            bigquery_cliente,
+            parametros,
+            referencia,
+            consultas,
+            autorizar_carga,
+            autorizar_consulta,
+            maximum_bytes_billed,
+        )
+
+        if resultado["status"] != "SEQUENCE_VALIDATED_CANDIDATE":
+            return {
+                **resultado,
+                "bigquery_committed": False,
+                "visible_as_production": False,
+                "ml_execution_allowed": False,
+            }
+
+        return {
+            "status": "BIGQUERY_SEQUENCE_VALIDATED_CANDIDATE",
+            "evidence": resultado["evidence"],
+            "bigquery_committed": False,
+            "visible_as_production": False,
+            "ml_execution_allowed": False,
+        }
+
+    except Exception as exc:
+        return {
+            "status": "BLOCK_AND_RECOVER",
+            "error_type": type(exc).__name__,
+            "automatic_retries": 0,
+            "automatic_release": False,
+            "bigquery_committed": False,
+            "visible_as_production": False,
+            "ml_execution_allowed": False,
+        }
