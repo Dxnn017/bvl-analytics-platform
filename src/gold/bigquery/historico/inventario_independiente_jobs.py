@@ -206,6 +206,7 @@ def conciliar_inventario(
                 for r in registros
             ),
         "billing_reconciled": False,
+        "nested_script_billing_supported": False,
         "bytes_billed": None,
         "independent_job_inventory_verified": False,
         "all_jobs_reconciled": False,
@@ -446,7 +447,25 @@ class InventarioRemoto:
         # No se asume que pertenecen al intento.
         hijos = {}
 
-        for jid, raw in seleccion.items():
+        pendientes = list(seleccion.items())
+
+        visitados = set()
+
+        while pendientes:
+
+            jid, raw = pendientes.pop(0)
+
+            require(
+                jid not in visitados,
+                "Ciclo o duplicado en jerarquia",
+            )
+
+            visitados.add(jid)
+
+            require(
+                len(visitados) <= 10000,
+                "Limite de inventario excedido",
+            )
 
             n = entero(
                 raw["statistics"].get(
@@ -497,10 +516,19 @@ class InventarioRemoto:
 
                 hijos[hid] = completo
 
+                pendientes.append(
+                    (hid, completo)
+                )
+
         observados = {
             **seleccion,
             **hijos,
         }
+
+        otros_jobs_cuenta = sorted(
+            set(otros_jobs_cuenta)
+            - set(hijos)
+        )
 
         registros = [
             normalizar_job(raw)
@@ -532,6 +560,17 @@ class InventarioRemoto:
             "records": registros,
             "remote_job_metadata_sha256":
                 digest(observados),
+            "remote_job_metadata":
+                observados,
+            "observed_job_errors": {
+                jid: raw.get("status", {}).get(
+                    "errorResult"
+                )
+                for jid, raw in observados.items()
+                if raw.get("status", {}).get(
+                    "errorResult"
+                ) is not None
+            },
             "remote_listing_completed": True,
             "release_authorized": False,
         })

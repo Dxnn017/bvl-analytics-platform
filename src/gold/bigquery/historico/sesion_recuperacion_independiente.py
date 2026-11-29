@@ -75,7 +75,6 @@ class LectorJobs:
 class SesionRecuperacion:
 
     def __init__(self, *, repo, directorio, run_id, attempt_id, documentos):
-        comprobar_ratificacion()
         self.repo = Path(repo).resolve(strict=True)
         self.commit = commit_operativo(self.repo)
         self.raiz, self.snapshot, _ = cargar_materializacion(directorio)
@@ -83,14 +82,19 @@ class SesionRecuperacion:
         self.attempt_id = ident(attempt_id)
         self.journal = self.raiz / ('operacion_' + self.attempt_id)
         self.documentos = {k: bytes(v) for k, v in documentos.items()}
-        require(set(self.documentos) == {'raw_staging', 'firma_staging', 'raw_policy', 'firma_policy', 'raw_recovery', 'firma_recovery', 'pem_quality'}, 'Documentos RECOVERY incompletos')
+        require(set(self.documentos) == {'raw_staging', 'firma_staging', 'raw_policy', 'firma_policy', 'raw_recovery', 'firma_recovery', 'raw_ratification', 'firma_ratification', 'pem_quality'}, 'Documentos RECOVERY incompletos')
         self.inventario = inventario_journal(self.journal)
         self.token = auth.leer((self.journal / 'reserva.json').read_bytes())
         evidencia = self.verificar_autorizaciones()
+        self.evidencia_autorizacion = evidencia
         self.scope = evidencia['original_scope']
         require(self.scope['batch_id'] == BATCH and self.scope['run_id'] == self.run_id and (self.scope['attempt_id'] == self.attempt_id), 'Identidad de intento incompatible')
         self.recovery_scope_sha256 = evidencia['recovery_scope_sha256']
-        self.contexto = {'scope': self.scope, 'scope_sha256': digest(self.scope), 'execution_authorized': False}
+        self.contexto = {
+            'scope': self.scope,
+            'scope_sha256': digest(self.scope),
+            'execution_authorized': False,
+        }
         self.revalidar()
         import google.auth
         from google.auth import impersonated_credentials
@@ -108,10 +112,16 @@ class SesionRecuperacion:
         return auth.verificar_autorizacion(self.repo, snapshot=self.snapshot, recovery_commit=self.commit, token=self.token, journal_inventory_sha256=self.inventario['inventory_sha256'], **self.documentos)
 
     def revalidar(self):
-        comprobar_ratificacion()
         require(commit_operativo(self.repo) == self.commit, 'Commit RECOVERY modificado')
         require(inventario_journal(self.journal) == self.inventario, 'Inventario historico modificado')
         evidencia = self.verificar_autorizaciones()
+        require(
+            evidencia['recovery_authorization_sha256']
+            == self.evidencia_autorizacion[
+                'recovery_authorization_sha256'
+            ],
+            'Autorizacion RECOVERY sustituida',
+        )
         require(evidencia['recovery_scope_sha256'] == self.recovery_scope_sha256 and evidencia['original_scope'] == self.scope, 'Autorizacion RECOVERY sustituida')
 
     def renovar_credenciales(self):
@@ -171,12 +181,41 @@ def main():
     parser.add_argument('--directorio', type=Path, required=True)
     parser.add_argument('--run-id', required=True)
     parser.add_argument('--attempt-id', required=True)
-    for nombre in ('raw_staging', 'firma_staging', 'raw_policy', 'firma_policy', 'raw_recovery', 'firma_recovery', 'pem_quality'):
+    for nombre in ('raw_staging', 'firma_staging', 'raw_policy', 'firma_policy', 'raw_recovery', 'firma_recovery', 'raw_ratification', 'firma_ratification', 'pem_quality'):
         parser.add_argument('--' + nombre.replace('_', '-'), dest=nombre, type=Path, required=True)
+    parser.add_argument(
+        '--inventory-authorization',
+        type=Path,
+        required=True,
+    )
+
+    parser.add_argument(
+        '--inventory-signature',
+        type=Path,
+        required=True,
+    )
+
     args = parser.parse_args()
-    comprobar_ratificacion()
-    documentos = {k: getattr(args, k).read_bytes() for k in ('raw_staging', 'firma_staging', 'raw_policy', 'firma_policy', 'raw_recovery', 'firma_recovery', 'pem_quality')}
+    documentos = {k: getattr(args, k).read_bytes() for k in ('raw_staging', 'firma_staging', 'raw_policy', 'firma_policy', 'raw_recovery', 'firma_recovery', 'raw_ratification', 'firma_ratification', 'pem_quality')}
     sesion = SesionRecuperacion(repo=args.repo, directorio=args.directorio, run_id=args.run_id, attempt_id=args.attempt_id, documentos=documentos)
-    print(json.dumps(sesion.recuperar(), indent=2, ensure_ascii=False))
+    inventario = sesion.inventariar(
+        raw_authorization=(
+            args.inventory_authorization.read_bytes()
+        ),
+        signature=(
+            args.inventory_signature.read_bytes()
+        ),
+        pem_quality=documentos['pem_quality'],
+    )
+
+    recuperacion = sesion.recuperar()
+
+    print(json.dumps({
+        'recovery': recuperacion,
+        'inventory': inventario,
+        'status': 'STOP_RETAIN_LOCK_REVIEW',
+        'execution_authorized': False,
+        'release_authorized': False,
+    }, indent=2, ensure_ascii=False))
 if __name__ == '__main__':
     main()

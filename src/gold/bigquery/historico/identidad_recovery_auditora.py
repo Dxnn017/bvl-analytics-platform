@@ -90,17 +90,59 @@ class AuditorJobs:
 
     def _prevalidar(self):
 
+        from google.auth import (
+            impersonated_credentials,
+        )
+
         self._sesion.revalidar()
+
+        require(
+            isinstance(
+                self._credenciales,
+                impersonated_credentials.Credentials,
+            ),
+            "Credenciales impersonadas obligatorias",
+        )
 
         verificar_identidad(
             self._credenciales
         )
 
-        self._sesion.renovar_credenciales()
+        require(
+            self._credenciales
+            is self._sesion._credenciales,
+            "Credenciales distintas de sesion Recovery",
+        )
 
         require(
-            self._credenciales.valid,
+            self._cliente._credentials
+            is self._credenciales,
+            "Cliente auditor con otra credencial",
+        )
+
+        self._sesion.renovar_credenciales()
+
+        verificar_identidad(
+            self._credenciales
+        )
+
+        require(
+            self._credenciales.valid
+            and self._credenciales.expiry is not None,
             "Credencial auditora no vigente",
+        )
+
+        expiracion = self._credenciales.expiry
+
+        if expiracion.tzinfo is None:
+
+            expiracion = expiracion.replace(
+                tzinfo=timezone.utc
+            )
+
+        require(
+            expiracion > datetime.now(timezone.utc),
+            "Credencial auditora expirada",
         )
 
         self._sesion.revalidar()

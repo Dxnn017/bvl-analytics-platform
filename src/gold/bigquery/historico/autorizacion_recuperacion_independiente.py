@@ -33,20 +33,27 @@ from recuperacion_historica_supervisada import (
 
 from puente_transferencia_reserva import LOCK
 
+from identidad_recovery_auditora import RECOVERY_ACCOUNT
+
+from ratificacion_quality_externa import (
+    alcance_ratificacion,
+    SCHEMA as RATIFICATION_SCHEMA,
+    PURPOSE as RATIFICATION_PURPOSE,
+)
+
 
 CONTRATO_AUTH_SHA256 = (
-    "4d5685b43a158f8e43263ff58fedb9d46"
-    "dccb18dbc0a0e66a6a0c6aa78629acd"
+    "a7a6b74198b2818aad73a58d9dceed8186fe1f236b9d5130e598d52c67874c7a"
 )
 
 RUTA_CONTRATO = Path(
     "docs/bigquery/operacion_historica/"
     "contrato_recuperacion/"
-    "autorizacion_recuperacion_candidata.json"
+    "autorizacion_recuperacion_candidata_v2.json"
 )
 
 SCHEMA = (
-    "BVL-BQ-RECOVERY-AUTHORIZATION-CANDIDATE-v1"
+    "BVL-BQ-RECOVERY-AUTHORIZATION-CANDIDATE-v2"
 )
 
 PURPOSE = "RECOVERY_READ_ONLY"
@@ -195,6 +202,7 @@ def construir_scope(
     raw_policy,
     token,
     journal_inventory_sha256,
+    original_ratification_sha256,
 ):
 
     contrato = cargar_contrato(repo)
@@ -263,6 +271,12 @@ def construir_scope(
             journal_inventory_sha256,
         "recovery_contract_sha256":
             CONTRATO_SHA256,
+        "recovery_service_account":
+            RECOVERY_ACCOUNT,
+        "recovery_authorization_contract_sha256":
+            CONTRATO_AUTH_SHA256,
+        "original_quality_ratification_sha256":
+            pin(original_ratification_sha256),
     }
 
     require(
@@ -320,6 +334,8 @@ def verificar_autorizacion(
     firma_policy,
     raw_recovery,
     firma_recovery,
+    raw_ratification,
+    firma_ratification,
     pem_quality,
     token,
     journal_inventory_sha256,
@@ -331,25 +347,18 @@ def verificar_autorizacion(
 
     cargar_contrato(repo)
 
-    if not RECOVERY_CONTRACT_RATIFIED:
-
-        raise PermissionError(
-            "RECOVERY_CONTRACT_NOT_RATIFIED"
-        )
-
-    clave_confiable = (
-        quality.QUALITY_KEY_SHA256_RATIFICADO
+    from ratificacion_quality_externa import (
+        commit_limpio,
     )
 
-    if (
-        clave_confiable is None
-        or clave_confiable
-        != quality.QUALITY_KEY_SHA256_ACREDITADO
-    ):
+    require(
+        commit_limpio(repo) == recovery_commit,
+        "Commit RECOVERY no corresponde a HEAD",
+    )
 
-        raise PermissionError(
-            "QUALITY_KEY_NOT_RATIFIED"
-        )
+    clave_confiable = (
+        quality.QUALITY_KEY_SHA256_ACREDITADO
+    )
 
     require(
         sha(pem_quality) == clave_confiable,
@@ -381,7 +390,45 @@ def verificar_autorizacion(
     politica = leer(raw_policy)
     recovery = leer(raw_recovery)
 
+    verificar_firma_ecdsa(
+        raw_ratification,
+        firma_ratification,
+        pem_quality,
+    )
+
+    ratification = leer(raw_ratification)
+
+    require(
+        set(ratification) == {
+            "schema_version",
+            "purpose",
+            "scope",
+            "not_before_utc",
+            "expires_at_utc",
+        },
+        "Ratificacion original incompatible",
+    )
+
+    require(
+        ratification["schema_version"]
+        == RATIFICATION_SCHEMA
+        and ratification["purpose"]
+        == RATIFICATION_PURPOSE,
+        "Proposito de ratificacion incompatible",
+    )
+
     original = staging["scope"]
+
+    require(
+        canonical(ratification["scope"])
+        == canonical(
+            alcance_ratificacion(
+                original["executor_commit"],
+                sha(raw_policy),
+            )
+        ),
+        "Ratificacion original de otro alcance",
+    )
 
     scope_original = expected_scope(
         snapshot,
@@ -397,10 +444,39 @@ def verificar_autorizacion(
         "Alcance STAGING original alterado",
     )
 
-    instante = instante_historico(
-        staging,
-        politica,
-        now,
+    inicio_staging, fin_staging = intervalo(
+        staging
+    )
+
+    inicio_policy, fin_policy = intervalo(
+        politica
+    )
+
+    inicio_rat, fin_rat = intervalo(
+        ratification
+    )
+
+    instante = max(
+        inicio_staging,
+        inicio_policy,
+        inicio_rat,
+    )
+
+    fin_historico = min(
+        fin_staging,
+        fin_policy,
+        fin_rat,
+    )
+
+    require(
+        instante < fin_historico
+        and instante <= now,
+        "Documentos originales sin vigencia comun",
+    )
+
+    require(
+        fin_policy <= fin_rat,
+        "Politica fuera de vigencia ratificada",
     )
 
     # Reutilizar validadores originales sin cambiar
@@ -442,6 +518,7 @@ def verificar_autorizacion(
         raw_policy,
         token,
         journal_inventory_sha256,
+        sha(raw_ratification),
     )
 
     validar_documento_recovery(
@@ -465,6 +542,17 @@ def verificar_autorizacion(
         "original_policy_sha256":
             evidencia_policy["policy_sha256"],
         "original_signatures_verified": True,
+        "original_ratification_verified": True,
+        "original_ratification_sha256":
+            sha(raw_ratification),
+        "historical_validity_start":
+            instante.isoformat(),
+        "historical_validity_end":
+            fin_historico.isoformat(),
+        "recovery_service_account":
+            RECOVERY_ACCOUNT,
+        "dynamic_recovery_signature_verified":
+            True,
         "historical_validity_overlap_verified": True,
         "historical_execution_time_verified": False,
         "recovery_signature_verified": True,
