@@ -20,221 +20,226 @@ from puente_transferencia_reserva import (
 import sesion_recuperacion_independiente as r
 
 
-controles = []
+def test_controles_553(tmp_path, monkeypatch):
+    controles = []
 
 
-def aprobar(nombre):
+    def aprobar(nombre):
 
-    controles.append(nombre)
+        controles.append(nombre)
 
-    print(nombre, "PASS")
-
-
-def rechazar(nombre, funcion):
-
-    try:
-
-        funcion()
-
-    except (ValueError, PermissionError):
-
-        aprobar(nombre)
-
-    else:
-
-        raise AssertionError(nombre)
+        print(nombre, "PASS")
 
 
-rechazar(
-    "SESION_NO_RATIFICADA_BLOQUEADA",
-    lambda: r.SesionRecuperacion(
-        repo=Path.cwd(),
-        directorio=Path.cwd(),
-        run_id="run_553",
-        attempt_id="attempt_553",
-        documentos={},
-    ),
-)
+    def rechazar(nombre, funcion):
+
+        try:
+
+            funcion()
+
+        except (ValueError, PermissionError):
+
+            aprobar(nombre)
+
+        else:
+
+            raise AssertionError(nombre)
 
 
-with tempfile.TemporaryDirectory() as tmp:
+    monkeypatch.setattr(r, "commit_operativo", lambda repo: "d" * 40)
+    monkeypatch.setattr(r, "cargar_materializacion", lambda directorio: (tmp_path, {}, []))
+    with patch("google.auth.default") as adc:
+        rechazar(
+            "SESION_DOCUMENTOS_INCOMPLETOS_BLOQUEADA",
+            lambda: r.SesionRecuperacion(
+                repo=Path.cwd(),
+                directorio=tmp_path,
+                run_id="run_553",
+                attempt_id="attempt_553",
+                documentos={},
+            ),
+        )
+        adc.assert_not_called()
 
-    journal = Path(tmp).resolve()
 
-    reserva = journal / "reserva.json"
+    with tempfile.TemporaryDirectory() as tmp:
 
-    reserva.write_bytes(b"fixture reserva")
+        journal = Path(tmp).resolve()
 
-    jid = "bvl_hist_" + "a" * 64
+        reserva = journal / "reserva.json"
 
-    marcador = journal / (
-        jid + ".intent.json"
-    )
+        reserva.write_bytes(b"fixture reserva")
 
-    marcador.write_bytes(b"fixture intent")
+        jid = "bvl_hist_" + "a" * 64
 
-    inv = r.inventario_journal(journal)
+        marcador = journal / (
+            jid + ".intent.json"
+        )
 
-    assert len(inv["files"]) == 2
+        marcador.write_bytes(b"fixture intent")
 
-    assert inv == r.inventario_journal(journal)
+        inv = r.inventario_journal(journal)
 
-    aprobar("INVENTARIO_JOURNAL_DETERMINISTA")
+        assert len(inv["files"]) == 2
 
-    salida = journal / (
-        "recuperacion_cloud_"
-        + "b" * 64
-        + ".json"
-    )
+        assert inv == r.inventario_journal(journal)
 
-    salida.write_bytes(b"fixture salida")
+        aprobar("INVENTARIO_JOURNAL_DETERMINISTA")
 
-    assert inv == r.inventario_journal(journal)
+        salida = journal / (
+            "recuperacion_cloud_"
+            + "b" * 64
+            + ".json"
+        )
 
-    aprobar("EVIDENCIA_NUEVA_NO_ALTERA_INVENTARIO_ORIGINAL")
+        salida.write_bytes(b"fixture salida")
 
-    marcador.write_bytes(b"fixture alterado")
+        assert inv == r.inventario_journal(journal)
 
-    assert inv != r.inventario_journal(journal)
+        aprobar("EVIDENCIA_NUEVA_NO_ALTERA_INVENTARIO_ORIGINAL")
 
-    aprobar("ALTERACION_JOURNAL_DETECTADA")
+        marcador.write_bytes(b"fixture alterado")
 
-    enlace = journal / "enlace.json"
+        assert inv != r.inventario_journal(journal)
 
-    enlace.symlink_to(reserva)
+        aprobar("ALTERACION_JOURNAL_DETECTADA")
 
-    rechazar(
-        "JOURNAL_SIMBOLICO_BLOQUEADO",
-        lambda: r.inventario_journal(journal),
-    )
+        enlace = journal / "enlace.json"
 
-    enlace.unlink()
+        enlace.symlink_to(reserva)
 
-    sesion = Mock()
+        rechazar(
+            "JOURNAL_SIMBOLICO_BLOQUEADO",
+            lambda: r.inventario_journal(journal),
+        )
 
-    sesion.journal = journal
+        enlace.unlink()
 
-    cliente = Mock()
+        sesion = Mock()
 
-    lector = r.LectorJobs(
-        cliente,
-        sesion,
-    )
+        sesion.journal = journal
 
-    lector.get_job(
-        jid,
-        project=PROJECT,
-        location=REGION,
-    )
+        cliente = Mock()
 
-    cliente.get_job.assert_called_once_with(
-        jid,
-        project=PROJECT,
-        location=REGION,
-        retry=None,
-        timeout=60,
-    )
+        lector = r.LectorJobs(
+            cliente,
+            sesion,
+        )
 
-    aprobar("LECTOR_JOB_EXISTENTE")
-
-    rechazar(
-        "JOB_NO_REGISTRADO_BLOQUEADO",
-        lambda: lector.get_job(
-            "bvl_hist_" + "c" * 64,
-            project=PROJECT,
-            location=REGION,
-        ),
-    )
-
-    rechazar(
-        "PROYECTO_AJENO_BLOQUEADO",
-        lambda: lector.get_job(
-            jid,
-            project="otro-proyecto",
-            location=REGION,
-        ),
-    )
-
-    rechazar(
-        "REINTENTO_SDK_EXPLICITO_BLOQUEADO",
-        lambda: lector.get_job(
+        lector.get_job(
             jid,
             project=PROJECT,
             location=REGION,
-            retry=True,
-        ),
-    )
+        )
 
-    assert not hasattr(
-        lector,
-        "load_table_from_uri",
-    )
+        cliente.get_job.assert_called_once_with(
+            jid,
+            project=PROJECT,
+            location=REGION,
+            retry=None,
+            timeout=60,
+        )
 
-    assert not hasattr(
-        lector,
-        "query",
-    )
+        aprobar("LECTOR_JOB_EXISTENTE")
 
-    assert not hasattr(
-        lector,
-        "cancel_job",
-    )
+        rechazar(
+            "JOB_NO_REGISTRADO_BLOQUEADO",
+            lambda: lector.get_job(
+                "bvl_hist_" + "c" * 64,
+                project=PROJECT,
+                location=REGION,
+            ),
+        )
 
-    aprobar("LECTOR_SIN_METODOS_MUTACION")
+        rechazar(
+            "PROYECTO_AJENO_BLOQUEADO",
+            lambda: lector.get_job(
+                jid,
+                project="otro-proyecto",
+                location=REGION,
+            ),
+        )
 
-    assert cliente.get_job.call_count == 1
+        rechazar(
+            "REINTENTO_SDK_EXPLICITO_BLOQUEADO",
+            lambda: lector.get_job(
+                jid,
+                project=PROJECT,
+                location=REGION,
+                retry=True,
+            ),
+        )
+
+        assert not hasattr(
+            lector,
+            "load_table_from_uri",
+        )
+
+        assert not hasattr(
+            lector,
+            "query",
+        )
+
+        assert not hasattr(
+            lector,
+            "cancel_job",
+        )
+
+        aprobar("LECTOR_SIN_METODOS_MUTACION")
+
+        assert cliente.get_job.call_count == 1
 
 
-scope = {
-    "batch_id": "batch_553",
-    "run_id": "run_553",
-    "attempt_id": "attempt_553",
-    "gold_version": "v01-gold-test",
-}
+    scope = {
+        "batch_id": "batch_553",
+        "run_id": "run_553",
+        "attempt_id": "attempt_553",
+        "gold_version": "v01-gold-test",
+    }
 
-cuerpo = canon({
-    "batch_id": scope["batch_id"],
-    "run_id": scope["run_id"],
-    "attempt_id": scope["attempt_id"],
-    "version": scope["gold_version"],
-    "service_account": ACCOUNT,
-})
+    cuerpo = canon({
+        "batch_id": scope["batch_id"],
+        "run_id": scope["run_id"],
+        "attempt_id": scope["attempt_id"],
+        "version": scope["gold_version"],
+        "service_account": ACCOUNT,
+    })
 
-token = {
-    "uri": LOCK,
-    "generation": "12345",
-    "sha256": r.sha(cuerpo),
-}
+    token = {
+        "uri": LOCK,
+        "generation": "12345",
+        "sha256": r.sha(cuerpo),
+    }
 
-r.verificar_cuerpo_reserva(
-    scope,
-    token,
-    cuerpo,
-)
-
-aprobar("PROPIETARIO_RESERVA_VINCULADO")
-
-rechazar(
-    "RESERVA_AJENA_BLOQUEADA",
-    lambda: r.verificar_cuerpo_reserva(
+    r.verificar_cuerpo_reserva(
         scope,
         token,
-        b"reserva ajena",
-    ),
-)
+        cuerpo,
+    )
 
-rechazar(
-    "LIBERACION_DESDE_RECOVERY_BLOQUEADA",
-    lambda: r.SesionRecuperacion.liberar_reserva(
-        None
-    ),
-)
+    aprobar("PROPIETARIO_RESERVA_VINCULADO")
 
-assert len(controles) == 13
+    rechazar(
+        "RESERVA_AJENA_BLOQUEADA",
+        lambda: r.verificar_cuerpo_reserva(
+            scope,
+            token,
+            b"reserva ajena",
+        ),
+    )
 
-print("CONTROLES_SESION_RECOVERY: 13/13")
-print("CREDENCIALES_REALES_OBTENIDAS: False")
-print("RECUPERACION_CLOUD_EJECUTADA: False")
-print("JOBS_PRESENTADOS: 0")
-print("RESERVA_ELIMINADA: False")
-print("SESION_RECOVERY_553_OK")
+    rechazar(
+        "LIBERACION_DESDE_RECOVERY_BLOQUEADA",
+        lambda: r.SesionRecuperacion.liberar_reserva(
+            None
+        ),
+    )
+
+    assert len(controles) == 13
+
+    print("CONTROLES_SESION_RECOVERY: 13/13")
+    print("CREDENCIALES_REALES_OBTENIDAS: False")
+    print("RECUPERACION_CLOUD_EJECUTADA: False")
+    print("JOBS_PRESENTADOS: 0")
+    print("RESERVA_ELIMINADA: False")
+    print("SESION_RECOVERY_553_OK")
