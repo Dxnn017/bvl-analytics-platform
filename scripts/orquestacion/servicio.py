@@ -55,7 +55,7 @@ class Intento(BaseModel):
 def promover(p: Promocion):
     try:
         return PR.promover(storage(), landing_uri=p.landing_uri, landing_generation=p.landing_generation,
-                           sha256=p.sha256, politica=_ref_env("POLITICA_QUALITY_REF"))
+                           sha256=p.sha256, politica=_ref_env("POLITICA_QUALITY_REF"), verificador=verificador_quality())
     except PR.PromocionInvalida as exc:
         return JSONResponse(dict(estado="RECHAZADO", motivo=str(exc)), status_code=422)
 
@@ -76,6 +76,42 @@ def preparar(i: Intento):
 @app.get("/resultado-silver")
 def resultado_silver(run_id: str, attempt_id: str):
     return P.resultado_silver(storage(), run_id=run_id, attempt_id=attempt_id)
+
+
+@app.post("/emitir-manifest-oficial")
+def emitir(i: Intento):
+    """Reintento de aprobación Bronze cuando Quality ya fijó y firmó la política (el candidato no cambia)."""
+    return PR.emitir_manifest_oficial(storage(), run_id=i.run_id, politica=_ref_env("POLITICA_QUALITY_REF"),
+                                      verificador=verificador_quality())
+
+
+@app.get("/verificar-publicacion-silver")
+def publicacion_silver(run_id: str):
+    return P.verificar_publicacion_silver(storage(), run_id=run_id, plantilla=os.getenv("SILVER_PUBLICACION_URI_TEMPLATE", ""))
+
+
+def etiquetas_gold():
+    from google.cloud import bigquery
+    bq = bigquery.Client(project=os.getenv("GCP_PROJECT", "bvl-analytics-2026"))
+    return {t: (bq.get_table(f"{bq.project}.gold_analytics.{t}").labels or {}).get("version_gold")
+            for t in ("mercado_valor_diario", "actividad_sab_diaria", "empresa_trimestre")}
+
+
+@app.get("/verificar-gold")
+def verificar_gold(run_id: str, attempt_id: str):
+    return P.verificar_resultado_gold(storage(), run_id=run_id, attempt_id=attempt_id, etiquetas=etiquetas_gold(),
+                                      plantilla=os.getenv("GOLD_RESULT_URI_TEMPLATE", P.GOLD_PLANTILLA))
+
+
+@app.get("/verificar-autorizacion-ml")
+def autorizacion_ml(run_id: str, attempt_id: str):
+    return P.verificar_autorizacion_ml(storage(), run_id=run_id, attempt_id=attempt_id)
+
+
+def verificador_quality():
+    """Verificador de la firma de la política recurrente. Lo provee y ratifica Quality (p. ej. sobre
+    f8_quality_verifier / KMS). Mientras no esté configurado, ningún lote se aprueba automáticamente."""
+    return None
 
 
 @app.get("/salud")

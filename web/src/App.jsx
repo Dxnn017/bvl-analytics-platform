@@ -137,7 +137,14 @@ export default function App() {
   const inicial = (typeof window !== "undefined" && new URLSearchParams(window.location.search).get("vista")) || "mercado";
   const [vista, setVista] = useState(() => ([...VISTAS.map((v) => v.id), "desempeno", "modelo"].includes(inicial) ? inicial : "mercado"));
   const [visitadas, setVisitadas] = useState(() => new Set([inicial]));
-  const [nav, setNav] = useState({});
+  // Enlaces directos: ?vista=lotes&lote=<id> abre el seguimiento de ese lote; ?vista=mercado&run_id=<id> su antes/después.
+  const [nav, setNav] = useState(() => {
+    if (typeof window === "undefined") return {};
+    const q = new URLSearchParams(window.location.search), n = {};
+    if (q.get("lote")) n.lote = q.get("lote");
+    if (q.get("run_id")) n.run_id = q.get("run_id");
+    return n;
+  });
   const [cajon, setCajon] = useState(null);
   const [rev, setRev] = useState(0);
   const [refrescando, setRefrescando] = useState(false);

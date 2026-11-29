@@ -172,7 +172,24 @@ class Servicio:
 
     def nemonicos(self, q):
         f, _ = self.fuente(q.get("snapshot"))
-        return dict(nemonicos=f.nemonicos(_req(q, "version"), _horizonte(q)))
+        version, h = _req(q, "version"), _horizonte(q)
+        lista = f.nemonicos(version, h)
+        return dict(nemonicos=lista, destacado=self._destacado(f, version, h, lista))
+
+    @staticmethod
+    def _destacado(f, version, h, lista):
+        """Valor con el que abre «Por valor»: en el último corte, el de mayor score entre los que cotizan con
+        regularidad (frecuencia 20 d ≥ 0,5). Así no abre en un valor ilíquido solo por orden alfabético."""
+        try:
+            fechas = f.fechas_disponibles(version, h)
+            if not fechas:
+                return lista[0] if lista else None
+            p = f.resumen_corte(version, h, pd.Timestamp(fechas[0]))["pred"]
+            liquidos = p[pd.to_numeric(p["frecuencia_cotizacion_20d"], errors="coerce") >= 0.5]
+            base = liquidos if len(liquidos) else p
+            return str(base.sort_values("score_riesgo", ascending=False)["nemonico"].iloc[0]) if len(base) else (lista[0] if lista else None)
+        except (L.ErrorFuente, KeyError, IndexError):
+            return lista[0] if lista else None
 
     def resumen(self, q):
         f, _ = self.fuente(q.get("snapshot"))

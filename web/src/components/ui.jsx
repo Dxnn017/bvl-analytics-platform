@@ -190,6 +190,17 @@ function Sparkle() {
 }
 
 
+/** <details> que monta su contenido solo al abrirse: con miles de filas, lo plegado no debe costar nada. */
+export function Plegable({ titulo, children, abierto: inicial = false }) {
+  const [abierto, setAbierto] = useState(inicial);
+  return (
+    <details className="detalle-vista" open={abierto} onToggle={(e) => setAbierto(e.currentTarget.open)}>
+      <summary>{titulo}</summary>
+      {abierto && children}
+    </details>
+  );
+}
+
 /** Término con definición al pasar el mouse o enfocar con teclado (no ocupa espacio en la página). */
 export function Termino({ children, def }) {
   return (

@@ -77,9 +77,8 @@ class SeguimientoGCP:
         datos, gen = self._leer(self.cfg.run_index_template.format(preflight_id=preflight_id))
         if not datos or not RUN.match(str(datos.get("run_id", ""))):
             return None
-        return dict(run_id=datos["run_id"], attempt_id=datos.get("attempt_id"), indice_generation=gen,
-                    status=datos.get("status"), quality_approved=datos.get("quality_approved"),
-                    bronze_uri=datos.get("bronze_uri"), manifest_uri=datos.get("manifest_uri"))
+        return dict(run_id=datos["run_id"], indice_generation=gen, dataset=datos.get("dataset"),
+                    bronze_uri=datos.get("bronze_uri"))
 
     def silver(self, run_id: str, attempt_id: str | None = None) -> dict | None:
         """Último recibo Silver del run (result.json tiene prioridad sobre failure.json del mismo intento)."""
@@ -120,18 +119,18 @@ class SeguimientoGCP:
         if doc is None:
             return None
         rep = doc.get("report", doc)
-        if rep.get("run_id") not in (None, run_id):
-            raise ValueError("El reporte Gold pertenece a otro run_id.")
+        if rep.get("run_id") != run_id:                     # coincidencia EXACTA (ausente también es distinto)
+            raise ValueError("El resultado Gold no declara este run_id exacto.")
         vigente = self.version_gold_vigente()
         aplicada = rep.get("applied_gold_version")
-        confirmado = bool(rep.get("bigquery_committed")) and bool(rep.get("visible_as_production")) \
+        estrictos = {k: rep.get(k) is True for k in ("quality_verified", "bigquery_committed",
+                                                     "reconciliation_verified", "visible_as_production")}
+        confirmado = rep.get("status") == "PUBLISHED" and all(estrictos.values()) \
             and aplicada is not None and aplicada == vigente
         return dict(status=rep.get("status"), metrics=rep.get("metrics") or {}, product=rep.get("product"),
-                    previous_gold_version=rep.get("previous_gold_version"), applied_gold_version=aplicada,
-                    candidate_gold_version=rep.get("candidate_gold_version"), version_gold_bigquery=vigente,
-                    bigquery_committed=bool(rep.get("bigquery_committed")), quality_verified=bool(rep.get("quality_verified")),
-                    visible_as_production=bool(rep.get("visible_as_production")), publicado_confirmado=confirmado,
-                    generation=gen)
+                    attempt_id=rep.get("attempt_id"), previous_gold_version=rep.get("previous_gold_version"),
+                    applied_gold_version=aplicada, candidate_gold_version=rep.get("candidate_gold_version"),
+                    version_gold_bigquery=vigente, publicado_confirmado=confirmado, generation=gen, **estrictos)
 
     # ------------------------------------------------------------- estado consolidado
     def estado(self, seguimiento_id: str, landing_uri: str | None = None) -> dict:
@@ -144,13 +143,14 @@ class SeguimientoGCP:
                                    detalle=f"generación {landing_gen}" if landing_gen else "Objeto no encontrado en el landing."))
             idx = self.run_desde_preflight(seguimiento_id)
             if idx:
-                run, attempt = idx["run_id"], idx.get("attempt_id")
-                if idx.get("status") and idx["status"] != "BRONZE_COMPLETADO":
-                    etapas.append(dict(etapa="BRONZE", estado="OK", detalle=f"run_id {run} · {idx.get('bronze_uri') or ''}"))
+                run, attempt = idx["run_id"], None          # el índice es solo identidad; los intentos salen de los recibos
+                if idx.get("dataset") and not self._existe(
+                        f"gs://{self.cfg.control_bucket}/manifests/bronze/{idx['dataset']}/run_id={run}/manifest.json"):
+                    etapas.append(dict(etapa="BRONZE", estado="OK", detalle=f"run_id {run} · candidato {idx.get('bronze_uri') or ''}"))
                     etapas.append(dict(etapa="QUALITY_BRONZE", estado="PENDIENTE",
-                                       detalle="El lote está en Bronze; espera la aprobación de Quality (política recurrente)."))
-                    return dict(estado=EN_PROCESO, fase=idx["status"], run_id=run, etapas=etapas, silver=None, gold=None,
-                                motivo=None)
+                                       detalle="El lote está en Bronze como candidato; espera la aprobación verificada de Quality."))
+                    return dict(estado=EN_PROCESO, fase="BRONZE_PENDIENTE_QUALITY", run_id=run, etapas=etapas,
+                                silver=None, gold=None, motivo=None)
         elif RUN.match(seguimiento_id):
             run = seguimiento_id
         else:

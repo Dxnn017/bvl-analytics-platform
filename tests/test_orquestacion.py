@@ -1,4 +1,6 @@
-"""Orquestación candidata landing → Bronze → F8 (sin GCP): promotor, preparador y empaquetado ML."""
+"""Orquestación candidata v2 (sin GCP): promotor con candidato/manifest separados, aprobación con firma
+verificada, reintentos tras fallos parciales, lote BVL validado con verify_context de Daniela,
+verificaciones estrictas de publicación Silver, resultado Gold y autorización ML."""
 import hashlib
 import json
 import zipfile
@@ -8,9 +10,13 @@ import pytest
 
 from scripts.orquestacion import preparar_f8 as P
 from scripts.orquestacion import promotor_landing_bronze as PR
+from scripts.processing import cotizaciones_gcs_f8_io as IO
 
 BRONZE, CONTROL, SILVER = PR.BRONZE, PR.CONTROL, "bvl26-silver-7f3a9c"
 AHORA = datetime(2026, 12, 1, 10, 0, 0, tzinfo=timezone.utc)
+FIRMA_OK = b"firma-quality-valida"
+VERIFICADOR = lambda raw, firma, doc: firma == FIRMA_OK          # noqa: E731 - sustituto del verificador KMS de Quality
+VER_SILVER = "v01-bvl-bronze-inicial-20261125-001-cotizaciones-4cd3944afbbf413e"
 
 
 class PreconditionFailed(Exception):
@@ -24,6 +30,14 @@ class Blob:
     @property
     def generation(self):
         return self.gcs.obj.get((self.bucket, self.name), (None, None))[1]
+
+    @property
+    def size(self):
+        return len(self.gcs.obj[(self.bucket, self.name)][0])
+
+    def reload(self, **_):
+        if (self.bucket, self.name) not in self.gcs.obj:
+            raise RuntimeError("404")
 
     def upload_from_string(self, data, content_type=None, if_generation_match=None, **_):
         if if_generation_match == 0 and (self.bucket, self.name) in self.gcs.obj:
@@ -60,6 +74,9 @@ class GCS:
     def bucket(self, name):
         return Bucket(self, name)
 
+    def list_blobs(self, bucket, prefix=""):
+        return [Blob(self, b, n) for (b, n) in sorted(self.obj) if b == bucket and n.startswith(prefix)]
+
     def poner(self, bucket, name, datos):
         datos = datos if isinstance(datos, bytes) else json.dumps(datos).encode()
         self.gen += 1
@@ -68,6 +85,9 @@ class GCS:
 
     def json(self, bucket, name):
         return json.loads(self.obj[(bucket, name)][0])
+
+    def existe(self, bucket, name):
+        return (bucket, name) in self.obj
 
 
 def smv(n=2):
@@ -78,70 +98,122 @@ def smv(n=2):
     return json.dumps({"Resultado": filas}).encode()
 
 
-def landing(gcs, contenido=None):
+def bvl():
+    """Fixture representativo del boletín BVL: procedencia (MetadatosFuente), moneda y campos derivados."""
+    filas = [dict(FechaCotizacion="01/12/2026", Valor=v, Descripcion=f"Valor BVL {v}", FechaAnterior="28/11/2026",
+                  Cierre_Anterior=ca, Cierre_Actual=c, Apertura_Actual=a, Maxima_Actual=mx, Minima_Actual=mn,
+                  Promedio_Actual=pr, Monto_Negociado=m, FechaRegistro="2026-12-01T18:05:00Z", Moneda=mon)
+             for v, ca, c, a, mx, mn, pr, m, mon in (("VOLCABC1", "0.74", "0.76", "0.75", "0.77", "0.74", "0.755", "152300.50", "S/"),
+                                                     ("BVN", "18.20", "18.45", "18.30", "18.60", "18.25", "18.41", "98250.00", "US$"))]
+    meta = dict(origen_real="BVL", fuente="https://documents.bvl.com.pe/pubdif/boldia/stockq.htm",
+                sha256_html_original="a" * 64, fecha_boletin="2026-12-01")
+    return json.dumps({"MetadatosFuente": meta, "Resultado": filas}).encode()
+
+
+def landing(gcs, contenido=None, fuente="smv/cotizaciones"):
     contenido = contenido or smv()
     sha = hashlib.sha256(contenido).hexdigest()
-    ref = gcs.poner(BRONZE, f"landing/smv/cotizaciones/preflight_id=smv-cotizaciones-{sha[:16]}/cotizaciones_{sha}.json", contenido)
-    return ref, sha
+    pid = f"{fuente.replace('/', '-')}-{sha[:16]}"
+    ref = gcs.poner(BRONZE, f"landing/{fuente}/preflight_id={pid}/cotizaciones_{sha}.json", contenido)
+    return ref, sha, pid
 
 
-def politica(gcs, **cambios):
-    doc = dict(schema_version=PR.SCHEMA_POLITICA, estado="APROBADA", datasets=["smv/cotizaciones", "bvl/cotizaciones"],
+def politica(gcs, firma=FIRMA_OK, **cambios):
+    doc = dict(schema_version=PR.SCHEMA_POLITICA, estado="APROBADA", emitida_por="quality-lizeth", version="pr-cot-v1",
+               datasets=["smv/cotizaciones", "bvl/cotizaciones"], vigente_desde_utc="2026-11-29T00:00:00+00:00",
                vigente_hasta_utc=(AHORA + timedelta(days=30)).isoformat(), max_bytes_por_lote=25 * 1024 * 1024,
                max_registros_por_lote=5000)
     doc.update(cambios)
-    return gcs.poner(CONTROL, "politicas/recurrente/cotizaciones/v1.json", doc)
+    p = gcs.poner(CONTROL, "politicas/recurrente/cotizaciones/v1.json", doc)
+    s = gcs.poner(CONTROL, "politicas/recurrente/cotizaciones/v1.json.sig", firma)
+    return dict(p, signature_uri=s["uri"], signature_generation=s["generation"], signature_sha256=s["sha256"])
 
 
-def test_sin_politica_queda_pendiente_de_quality():
+def rutas(dataset, run):
+    return (f"manifests/bronze/{dataset}/run_id={run}/candidate.json", f"manifests/bronze/{dataset}/run_id={run}/manifest.json")
+
+
+# ------------------------------------------------------------------ promotor
+
+def test_sin_aprobacion_solo_queda_el_candidato_inmutable():
     gcs = GCS()
-    ref, sha = landing(gcs)
+    ref, sha, pid = landing(gcs)
     r = PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], sha256=sha, ahora=AHORA)
     run = r["run_id"]
-    assert r["estado"] == "PROMOVIDO" and r["status"] == "BRONZE_PENDIENTE_QUALITY" and r["quality_approved"] is False
     assert run == f"smv-cotizaciones-20261201-{sha[:10]}-20261201T100000Z"
-    assert (BRONZE, f"smv/cotizaciones/run_id={run}/cotizaciones_smv_20261201.json") in gcs.obj
-    man = gcs.json(CONTROL, f"manifests/bronze/smv/cotizaciones/run_id={run}/manifest.json")
-    assert man["quality_approved"] is False and man["silver_consumption_allowed"] is False
-    assert man["files"][0]["sha256"] == sha and man["files"][0]["size_bytes"] == len(smv())
-    idx = gcs.json(CONTROL, f"index/landing/preflight_id=smv-cotizaciones-{sha[:16]}.json")
-    assert idx["run_id"] == run and idx["manifest_sha256"] == hashlib.sha256(
-        gcs.obj[(CONTROL, f"manifests/bronze/smv/cotizaciones/run_id={run}/manifest.json")][0]).hexdigest()
+    assert r["status"] == "BRONZE_PENDIENTE_QUALITY" and r["quality_approved"] is False and r["manifest"] is None
+    cand, man = rutas("smv/cotizaciones", run)
+    assert gcs.existe(CONTROL, cand) and not gcs.existe(CONTROL, man)
+    c = gcs.json(CONTROL, cand)
+    assert c["status"] == "BRONZE_CANDIDATO" and c["quality_approved"] is False and c["files"][0]["sha256"] == sha
+    idx = gcs.json(CONTROL, f"index/landing/preflight_id={pid}.json")
+    assert "attempt_id" not in idx and "status" not in idx and idx["run_id"] == run          # índice = solo identidad
 
 
-def test_con_politica_vigente_el_bronze_queda_aprobado():
+def test_aprobacion_con_firma_verificada_crea_el_manifest_oficial_aparte():
     gcs = GCS()
-    ref, sha = landing(gcs)
-    r = PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], politica=politica(gcs), ahora=AHORA)
-    man = gcs.json(CONTROL, f"manifests/bronze/smv/cotizaciones/run_id={r['run_id']}/manifest.json")
-    assert man["status"] == "BRONZE_COMPLETADO" and man["quality_approved"] is True and man["silver_consumption_allowed"] is True
+    ref, sha, _ = landing(gcs)
+    r = PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], politica=politica(gcs),
+                    verificador=VERIFICADOR, ahora=AHORA)
+    cand, man = rutas("smv/cotizaciones", r["run_id"])
+    m, c = gcs.json(CONTROL, man), gcs.json(CONTROL, cand)
+    assert r["status"] == "BRONZE_COMPLETADO" and m["quality_approved"] is True and m["silver_consumption_allowed"] is True
+    assert c["quality_approved"] is False                                                     # el candidato no cambió
+    assert m["candidato"]["sha256"] == hashlib.sha256(gcs.obj[(CONTROL, cand)][0]).hexdigest()
+    assert m["politica_quality"]["signature_sha256"] == hashlib.sha256(FIRMA_OK).hexdigest()
 
 
-@pytest.mark.parametrize("cambio", [dict(estado="BORRADOR"), dict(datasets=["bvl/cotizaciones"]),
-                                    dict(vigente_hasta_utc="2026-11-01T00:00:00+00:00"), dict(max_registros_por_lote=1)])
-def test_politica_no_aplicable_no_aprueba(cambio):
+@pytest.mark.parametrize("politica_kw,verificador", [
+    ({}, None),                                                          # sin verificador Quality → no se aprueba
+    (dict(firma=b"firma-falsa"), VERIFICADOR),                           # firma inválida
+    (dict(estado="BORRADOR"), VERIFICADOR), (dict(emitida_por=""), VERIFICADOR),
+    (dict(datasets=["bvl/cotizaciones"]), VERIFICADOR),
+    (dict(vigente_hasta_utc="2026-11-30T00:00:00+00:00"), VERIFICADOR), (dict(max_registros_por_lote=1), VERIFICADOR)])
+def test_politica_que_no_se_verifica_no_aprueba(politica_kw, verificador):
     gcs = GCS()
-    ref, _ = landing(gcs)
-    r = PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], politica=politica(gcs, **cambio), ahora=AHORA)
-    assert r["quality_approved"] is False and r["status"] == "BRONZE_PENDIENTE_QUALITY"
+    ref, _, _ = landing(gcs)
+    r = PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], politica=politica(gcs, **politica_kw),
+                    verificador=verificador, ahora=AHORA)
+    assert r["quality_approved"] is False and not gcs.existe(CONTROL, rutas("smv/cotizaciones", r["run_id"])[1])
 
 
-def test_idempotente_y_reanudable_tras_un_corte():
+def test_politica_sin_firma_fijada_se_rechaza():
     gcs = GCS()
-    ref, sha = landing(gcs)
-    gcs.fallar_en = "manifests/bronze"                       # se corta después de copiar a Bronze
+    ref, _, _ = landing(gcs)
+    p = politica(gcs)
+    del p["signature_sha256"]
+    with pytest.raises(PR.PromocionInvalida, match="firma"):
+        PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], politica=p, verificador=VERIFICADOR, ahora=AHORA)
+
+
+def test_aprobacion_posterior_e_idempotente():
+    gcs = GCS()
+    ref, _, _ = landing(gcs)
+    run = PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], ahora=AHORA)["run_id"]
+    p = politica(gcs)
+    uno = PR.emitir_manifest_oficial(gcs, run_id=run, politica=p, verificador=VERIFICADOR)
+    dos = PR.emitir_manifest_oficial(gcs, run_id=run, politica=p, verificador=VERIFICADOR)
+    assert uno["estado"] == dos["estado"] == "BRONZE_COMPLETADO" and uno["manifest"] == dos["manifest"]
+
+
+@pytest.mark.parametrize("corte", ["manifests/bronze", "index/landing/preflight_id=smv", "manifest.json"])
+def test_reintento_tras_fallo_parcial_reconstruye_los_mismos_bytes(corte):
+    gcs = GCS()
+    ref, _, pid = landing(gcs)
+    gcs.fallar_en = corte if corte != "index/landing/preflight_id=smv" else f"index/landing/preflight_id={pid}.json"
     with pytest.raises(RuntimeError):
-        PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], ahora=AHORA)
-    r = PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], ahora=AHORA + timedelta(minutes=5))
-    assert r["estado"] == "PROMOVIDO" and r["run_id"].endswith("20261201T100000Z")   # reutiliza el run_id reservado
-    otra = PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], ahora=AHORA + timedelta(hours=1))
-    assert otra["estado"] == "YA_PROMOVIDO" and otra["run_id"] == r["run_id"]
-    assert sum(1 for b, n in gcs.obj if b == BRONZE and n.startswith("smv/")) == 1
+        PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], politica=politica(gcs),
+                    verificador=VERIFICADOR, ahora=AHORA)
+    r = PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], politica=politica(gcs),
+                    verificador=VERIFICADOR, ahora=AHORA + timedelta(hours=3))             # otra hora: mismo contenido
+    assert r["status"] == "BRONZE_COMPLETADO" and r["run_id"].endswith("20261201T100000Z")
+    otra = PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], ahora=AHORA + timedelta(days=1))
+    assert otra["run_id"] == r["run_id"] and sum(1 for b, n in gcs.obj if b == BRONZE and n.startswith("smv/")) == 1
 
 
-def test_rechaza_sha_generacion_o_ruta_incorrectos():
+def test_rechaza_sha_generacion_ruta_o_lote_invalido():
     gcs = GCS()
-    ref, sha = landing(gcs)
+    ref, _, _ = landing(gcs)
     with pytest.raises(PR.PromocionInvalida, match="SHA-256"):
         PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], sha256="0" * 64, ahora=AHORA)
     with pytest.raises(RuntimeError, match="generación"):
@@ -152,71 +224,169 @@ def test_rechaza_sha_generacion_o_ruta_incorrectos():
     malo = gcs.poner(BRONZE, "landing/smv/cotizaciones/x/malo.json", b'{"Resultado": []}')
     with pytest.raises(PR.PromocionInvalida, match="Prevalidación"):
         PR.promover(gcs, landing_uri=malo["uri"], landing_generation=malo["generation"], ahora=AHORA)
+    bvl_en_smv = gcs.poner(BRONZE, "landing/smv/cotizaciones/x/bvl.json", bvl())
+    with pytest.raises(PR.PromocionInvalida, match="fuente"):
+        PR.promover(gcs, landing_uri=bvl_en_smv["uri"], landing_generation=bvl_en_smv["generation"], ahora=AHORA)
 
 
-def _bronze_aprobado(gcs):
-    ref, _ = landing(gcs)
-    return PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], politica=politica(gcs), ahora=AHORA)["run_id"]
+@pytest.mark.parametrize("contenido,fuente,archivo", [(smv(), "smv/cotizaciones", "cotizaciones_smv_20261201.json"),
+                                                      (bvl(), "bvl/cotizaciones", "cotizaciones_bvl_20261201.json")])
+def test_manifest_oficial_pasa_verify_context_de_daniela(contenido, fuente, archivo):
+    gcs = GCS()
+    ref, sha, _ = landing(gcs, contenido, fuente)
+    r = PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], politica=politica(gcs),
+                    verificador=VERIFICADOR, ahora=AHORA)
+    run = r["run_id"]
+    assert run.startswith(fuente.replace("/", "-") + "-20261201-")
+    bronze_uri = f"gs://{BRONZE}/{fuente}/run_id={run}/{archivo}"
+    out = IO.verify_context(gcs, run_id=run, bronze_inputs=[bronze_uri], bronze_manifest_uri=r["manifest"]["uri"],
+                            bronze_manifest_generation=r["manifest"]["generation"], bronze_manifest_sha256=r["manifest"]["sha256"],
+                            silver_current=f"gs://{SILVER}/versions/mercado_diario/cotizaciones/version={VER_SILVER}/",
+                            stage_root=f"gs://{SILVER}/staging/mercado_diario/cotizaciones/run_id={run}/attempt_id=silver-bvl-x/")
+    assert out["estado"] == "ENTRADAS_GCS_VERIFICADAS_STAGING_NO_AUTORIZADO" and out["dataset"] == fuente
+    if fuente == "bvl/cotizaciones":
+        cand = gcs.json(CONTROL, rutas(fuente, run)[0])
+        assert cand["origen"]["prevalidacion"]["monedas_bvl"] == {"PEN": 1, "USD": 1}       # procedencia y moneda conservadas
+        assert gcs.obj[(BRONZE, f"{fuente}/run_id={run}/{archivo}")][0] == contenido      # campos BVL intactos
+
+
+def test_verify_context_rechaza_el_candidato_no_aprobado():
+    gcs = GCS()
+    ref, _, _ = landing(gcs)
+    run = PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], ahora=AHORA)["run_id"]
+    cand = rutas("smv/cotizaciones", run)[0]
+    raw, gen = gcs.obj[(CONTROL, cand)]
+    with pytest.raises(IO.EntradaF8Invalida):
+        IO.verify_context(gcs, run_id=run, bronze_inputs=[gcs.json(CONTROL, cand)["files"][0]["uri"]],
+                          bronze_manifest_uri=f"gs://{CONTROL}/{cand}", bronze_manifest_generation=str(gen),
+                          bronze_manifest_sha256=hashlib.sha256(raw).hexdigest(),
+                          silver_current=f"gs://{SILVER}/versions/mercado_diario/cotizaciones/version={VER_SILVER}/",
+                          stage_root=f"gs://{SILVER}/staging/mercado_diario/cotizaciones/run_id={run}/attempt_id=a/")
+
+
+# ------------------------------------------------------------------ preparador F8 y verificaciones
+
+def _bronze_aprobado(gcs, contenido=None, fuente="smv/cotizaciones"):
+    ref, _, _ = landing(gcs, contenido, fuente)
+    return PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], politica=politica(gcs),
+                       verificador=VERIFICADOR, ahora=AHORA)["run_id"]
+
+
+def test_intentos_distintos_por_etapa_bajo_el_mismo_run():
+    assert [P.intento(e, AHORA) for e in ("silver", "gold", "ml")] == [
+        "silver-bvl-20261201T100000Z", "gold-bvl-20261201T100000Z", "ml-bvl-20261201T100000Z"]
 
 
 def test_preparar_f8_espera_a_quality_y_luego_arma_job_args():
     gcs = GCS()
-    run = _bronze_aprobado(gcs)
-    att = P.intento_para(AHORA)
-    assert att == "silver-bvl-20261201T100000Z"
+    run = _bronze_aprobado(gcs, bvl(), "bvl/cotizaciones")
+    att = P.intento("silver", AHORA)
     assert P.preparar(gcs, run_id=run, attempt_id=att)["estado"] == "PENDIENTE_SILVER_REGISTRO"
-    ver = "v01-bvl-bronze-inicial-20261125-001-cotizaciones-4cd3944afbbf413e"
-    gcs.poner(CONTROL, f"version_registry/silver/{P.PRODUCTO}/current.json", {"version_id": ver})
-    gcs.poner(CONTROL, f"manifests/silver/{P.PRODUCTO}/version_id={ver}/manifest.json", {"version_id": ver})
-    pend = P.preparar(gcs, run_id=run, attempt_id=att, release=None)
-    assert pend["estado"] == "PENDIENTE_QUALITY_SILVER" and len(pend["faltan"]) == 3
+    gcs.poner(CONTROL, f"version_registry/silver/{P.PRODUCTO}/current.json", {"version_id": VER_SILVER})
+    gcs.poner(CONTROL, f"manifests/silver/{P.PRODUCTO}/version_id={VER_SILVER}/manifest.json", {"version_id": VER_SILVER})
+    assert P.preparar(gcs, run_id=run, attempt_id=att)["estado"] == "PENDIENTE_QUALITY_SILVER"
     assert P.solicitar_autorizacion(gcs, run_id=run, attempt_id=att, ahora=AHORA)["estado"] == "SOLICITADA"
     assert P.solicitar_autorizacion(gcs, run_id=run, attempt_id=att)["estado"] == "YA_SOLICITADA"
     base = f"run_id={run}/attempt_id={att}/"
     gcs.poner(CONTROL, f"events/approved/f8/supervised/silver/{base}execution_context.json", {"event_id": "evt-20261201-0001"})
     gcs.poner(CONTROL, f"authorizations/recurrent/silver/cotizaciones/{base}authorization.json", {"ok": True})
     gcs.poner(CONTROL, f"authorizations/recurrent/silver/cotizaciones/{base}authorization.sig", b"firma")
-    gcs.poner(CONTROL, "releases/silver/f8/commit=fb474ad/MANIFIESTO.json", {"commit": "fb474ad"})
+    gcs.poner(CONTROL, "releases/silver/f8/commit=fb34eed/MANIFIESTO.json", {"commit": "fb34eed"})
     listo = P.preparar(gcs, run_id=run, attempt_id=att, ingestion_date="2026-12-01",
-                       release={"commit": "f" * 40, "manifest_uri": f"gs://{CONTROL}/releases/silver/f8/commit=fb474ad/MANIFIESTO.json"})
+                       release={"commit": "f" * 40, "manifest_uri": f"gs://{CONTROL}/releases/silver/f8/commit=fb34eed/MANIFIESTO.json"})
     assert listo["estado"] == "LISTO", listo
-    arg = listo["argumento_f8"]
-    assert arg["mode"] == "SILVER_STAGING" and arg["batch_id"] == "silver-bvl-20261201t100000z"
-    ja = arg["job_args"]
-    assert ja[ja.index("--run-id") + 1] == run and ja[ja.index("--attempt-id") + 1] == att
-    assert ja[ja.index("--bronze") + 1] == f"gs://{BRONZE}/smv/cotizaciones/run_id={run}/cotizaciones_smv_20261201.json"
-    assert ja[ja.index("--current") + 1] == f"gs://{SILVER}/versions/{P.PRODUCTO}/version={ver}/"
-    assert "--quality-authorization-uri" in ja and "--silver-manifest-sha256" in ja
+    ja = listo["argumento_f8"]["job_args"]
+    assert listo["argumento_f8"]["batch_id"] == "silver-bvl-20261201t100000z"
+    assert ja[ja.index("--bronze") + 1] == f"gs://{BRONZE}/bvl/cotizaciones/run_id={run}/cotizaciones_bvl_20261201.json"
+    assert ja[ja.index("--bronze-manifest-uri") + 1].endswith(f"run_id={run}/manifest.json")      # el oficial, no el candidato
 
 
-def test_preparar_no_avanza_si_el_bronze_no_esta_aprobado():
+def test_preparar_no_avanza_con_solo_candidato():
     gcs = GCS()
-    ref, _ = landing(gcs)
+    ref, _, _ = landing(gcs)
     run = PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], ahora=AHORA)["run_id"]
-    assert P.preparar(gcs, run_id=run, attempt_id="silver-bvl-x1234567")["estado"] == "PENDIENTE_QUALITY_BRONZE"
+    assert P.preparar(gcs, run_id=run, attempt_id="silver-bvl-x1234567")["estado"] == "PENDIENTE_BRONZE"
+
+
+PLANT_SILVER = f"gs://{CONTROL}/events/approved/f8/silver_published/run_id={{run_id}}/publication.json"
+
+
+def test_publicacion_silver_se_verifica_no_solo_su_existencia():
+    gcs, run = GCS(), "smv-cotizaciones-20261201-abcdef1234-20261201T100000Z"
+    assert P.verificar_publicacion_silver(gcs, run_id=run, plantilla="")["estado"] == "SIN_CONFIGURAR"
+    assert P.verificar_publicacion_silver(gcs, run_id=run, plantilla=PLANT_SILVER)["estado"] == "PENDIENTE"
+    nombre = f"events/approved/f8/silver_published/run_id={run}/publication.json"
+    gcs.poner(CONTROL, f"version_registry/silver/{P.PRODUCTO}/current.json", {"version_id": "v02-silver"})
+    for doc, motivo in ((dict(run_id="otro-run-12345678", publicado=True, silver_version="v02-silver"), "run_id"),
+                        (dict(run_id=run, publicado="true", silver_version="v02-silver"), "publicado"),
+                        (dict(run_id=run, publicado=True, silver_version="v01-vieja"), "vigente")):
+        gcs.poner(CONTROL, nombre, doc)
+        r = P.verificar_publicacion_silver(gcs, run_id=run, plantilla=PLANT_SILVER)
+        assert r["estado"] == "NO_VERIFICADO" and motivo in r["motivo"]
+    gcs.poner(CONTROL, nombre, dict(run_id=run, publicado=True, silver_version="v02-silver"))
+    ok = P.verificar_publicacion_silver(gcs, run_id=run, plantilla=PLANT_SILVER)
+    assert ok["estado"] == "VERIFICADO" and ok["recibo"]["sha256"] and ok["registro"]["generation"]
+
+
+GOLD = dict(run_id="smv-cotizaciones-20261201-abcdef1234-20261201T100000Z", attempt_id="gold-bvl-20261201T100000Z",
+            status="PUBLISHED", quality_verified=True, bigquery_committed=True, reconciliation_verified=True,
+            visible_as_production=True, applied_gold_version="v02-gold-incremental", ml_execution_allowed=True,
+            metrics=dict(inserted=56, updated=0, unchanged=83130, deleted=0))
+ETIQ = {"mercado_valor_diario": "v02-gold-incremental", "actividad_sab_diaria": "v01", "empresa_trimestre": "v01"}
+
+
+@pytest.mark.parametrize("cambio,motivo", [({}, None), (dict(status="LOCAL_STAGING_READY"), "PUBLISHED"),
+                                           (dict(attempt_id="gold-bvl-otro"), "attempt_id"), (dict(run_id="otro"), "run_id"),
+                                           (dict(reconciliation_verified="true"), "reconciliation_verified"),
+                                           (dict(visible_as_production=1), "visible_as_production"),
+                                           (dict(applied_gold_version="v03"), "etiqueta")])
+def test_resultado_gold_se_verifica_estrictamente_desde_el_archivo_final(cambio, motivo):
+    gcs = GCS()
+    gcs.poner(CONTROL, f"audit/gold/run_id={GOLD['run_id']}/resultado_run.json", dict(GOLD, **cambio))
+    r = P.verificar_resultado_gold(gcs, run_id=GOLD["run_id"], attempt_id=GOLD["attempt_id"], etiquetas=ETIQ)
+    if motivo is None:
+        assert r["estado"] == "VERIFICADO" and r["ml_execution_allowed"] is True and r["metrics"]["inserted"] == 56
+    else:
+        assert r["estado"] == "NO_VERIFICADO" and motivo in r["motivo"]
+
+
+def test_ml_exige_autorizacion_separada():
+    gcs, run, att = GCS(), GOLD["run_id"], P.intento("ml", AHORA)
+    assert P.verificar_autorizacion_ml(gcs, run_id=run, attempt_id=att)["estado"] == "PENDIENTE_AUTORIZACION_ML"
+    gcs.poner(CONTROL, f"authorizations/ml/run_id={run}/attempt_id={att}/authorization.json", {"ok": True})
+    assert P.verificar_autorizacion_ml(gcs, run_id=run, attempt_id=att)["estado"] == "PENDIENTE_AUTORIZACION_ML"   # falta la firma
+    gcs.poner(CONTROL, f"authorizations/ml/run_id={run}/attempt_id={att}/authorization.sig", b"firma")
+    assert P.verificar_autorizacion_ml(gcs, run_id=run, attempt_id=att)["estado"] == "AUTORIZADO_REFERENCIAS_FIJADAS"
 
 
 def test_resultado_silver_lee_el_recibo_oficial():
     gcs = GCS()
     assert P.resultado_silver(gcs, run_id="smv-cotizaciones-x1234567", attempt_id="a1234567")["estado"] == "SIN_RECIBO"
     gcs.poner(CONTROL, "audit/silver/cotizaciones/run_id=smv-cotizaciones-x1234567/attempt_id=a1234567/result.json",
-              {"estado": "STAGING_VALIDADO_NO_PUBLICADO", "reporte_incremental": {"nuevas": 2, "sin_cambio": 0}})
+              {"estado": "STAGING_VALIDADO_NO_PUBLICADO", "reporte_incremental": {"nuevas": 56, "sin_cambio": 0}})
     r = P.resultado_silver(gcs, run_id="smv-cotizaciones-x1234567", attempt_id="a1234567")
-    assert r["estado"] == "STAGING_VALIDADO_NO_PUBLICADO" and r["conteos"] == {"nuevas": 2, "sin_cambio": 0}
+    assert r["estado"] == "STAGING_VALIDADO_NO_PUBLICADO" and r["conteos"] == {"nuevas": 56, "sin_cambio": 0}
 
 
-def test_seguimiento_muestra_bronze_pendiente_de_quality():
+# ------------------------------------------------------------------ seguimiento en la web
+
+def _seguimiento(gcs):
     from types import SimpleNamespace
     from backend.config import cargar
     from backend.seguimiento_gcp import SeguimientoGCP
+    cfg = cargar(dict(BVL_ENV="gcp", BRONZE_LANDING_BUCKET=BRONZE))
+    return SeguimientoGCP(cfg, gcs, SimpleNamespace(get_table=lambda ref: SimpleNamespace(labels={"version_gold": "v02-gold-incremental"})))
+
+
+def test_seguimiento_bronze_candidato_pendiente_y_luego_aprobado():
     gcs = GCS()
-    ref, sha = landing(gcs)
-    PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], ahora=AHORA)
-    cfg = cargar(dict(BVL_ENV="gcp", BRONZE_LANDING_BUCKET=BRONZE,
-                      RUN_INDEX_URI_TEMPLATE=f"gs://{CONTROL}/index/landing/preflight_id={{preflight_id}}.json"))
-    e = SeguimientoGCP(cfg, gcs, SimpleNamespace()).estado(f"smv-cotizaciones-{sha[:16]}", ref["uri"])
+    ref, _, pid = landing(gcs)
+    run = PR.promover(gcs, landing_uri=ref["uri"], landing_generation=ref["generation"], ahora=AHORA)["run_id"]
+    e = _seguimiento(gcs).estado(pid, ref["uri"])
     assert e["estado"] == "EN_PROCESO" and e["fase"] == "BRONZE_PENDIENTE_QUALITY"
-    assert [x["etapa"] for x in e["etapas"]] == ["LANDING", "BRONZE", "QUALITY_BRONZE"]
+    PR.emitir_manifest_oficial(gcs, run_id=run, politica=politica(gcs), verificador=VERIFICADOR)
+    e = _seguimiento(gcs).estado(pid, ref["uri"])
+    assert e["fase"] == "SILVER" and e["run_id"] == run                                          # avanza a esperar Silver
 
 
 def test_paquete_ml_determinista(tmp_path):

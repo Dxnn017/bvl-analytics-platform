@@ -116,6 +116,9 @@ describe("web", () => {
     expect(screen.getByText(/Volatilidad 20 días · desviación/)).toBeTruthy();
     fireEvent.click(await screen.findByTestId("ver-seguimiento"));
     expect(await screen.findByTestId("definicion")).toBeTruthy();
+    const plegado = await screen.findByText("Comparar todas las alertas y revisar métricas");
+    expect(screen.queryByTestId("kpi-pendientes")).toBeNull();                 // plegado: no se monta
+    const det = plegado.closest("details"); det.open = true; fireEvent(det, new Event("toggle"));
     await waitFor(() => expect(screen.getByTestId("kpi-pendientes").textContent).toMatch(/\d/));
     expect(llamadas.find((l) => l.ruta === "alertas").url).toContain("nemonico=SIM6");
     expect(llamadas.every((l) => l.metodo === "GET")).toBe(true);           // solo lectura: nunca entrena

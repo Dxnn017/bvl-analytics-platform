@@ -151,9 +151,17 @@ class ConsultasLocal:
             fecha_corte = ultimo["f"].iloc[0] if len(ultimo) else None
         if fecha_corte is not None:
             where.append("fecha_corte=?"); params.append(pd.Timestamp(fecha_corte).date().isoformat())
-        sql = (f"SELECT {','.join(cols)} FROM {PRED}" + (" WHERE " + " AND ".join(where) if where else "")
-               + " ORDER BY fecha_corte DESC, score_riesgo DESC, nemonico LIMIT ?")
-        return L._con_columnas(self._sql(db, sql, tuple(params) + (int(limite),)), PRED_COLS)
+        sql_fin = (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY fecha_corte DESC, score_riesgo DESC, nemonico LIMIT ?"
+        df = L._con_columnas(self._sql(db, f"SELECT {','.join(cols)} FROM {PRED}" + sql_fin, tuple(params) + (int(limite),)), PRED_COLS)
+        if len(df) or not run_id:
+            return df.assign(capa="gold")
+        # Por run_id sin publicación final: las predicciones en staging (corrida ML no publicada todavía).
+        st_cols = self._cols(self.cfg.ml_staging_db, PRED, PRED_COLS)
+        if not st_cols:
+            return df.assign(capa="gold")
+        st = L._con_columnas(self._sql(self.cfg.ml_staging_db, f"SELECT {','.join(st_cols)} FROM {PRED}" + sql_fin,
+                                       tuple(params) + (int(limite),)), PRED_COLS)
+        return st.assign(capa="staging")
 
     def fechas_corte(self, version=None, n=60):
         df = self._sql(self.cfg.ml_db, f"SELECT DISTINCT fecha_corte FROM {PRED}" +
@@ -276,9 +284,21 @@ class ConsultasBigQuery:
             fecha_corte = f["f"].iloc[0] if len(f) and pd.notna(f["f"].iloc[0]) else None
         if fecha_corte is not None:
             where.append("fecha_corte = @fecha"); p["fecha"] = pd.Timestamp(fecha_corte)
-        sql = (f"SELECT {', '.join(PRED_COLS)} FROM {self._t(PRED)}" + (" WHERE " + " AND ".join(where) if where else "")
-               + " ORDER BY fecha_corte DESC, score_riesgo DESC, nemonico LIMIT @limite")
-        return self._q(sql, **p)
+        cola = (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY fecha_corte DESC, score_riesgo DESC, nemonico LIMIT @limite"
+        df = self._q(f"SELECT {', '.join(PRED_COLS)} FROM {self._t(PRED)}" + cola, **p)
+        if len(df) or not run_id:
+            return df.assign(capa="gold")
+        # Por run_id sin publicación final: staging ml_pred_<run>_a<intento> (no publicadas).
+        try:
+            # run_id implica WHERE: se antepone el filtro de tabla del comodín.
+            st = self._q(f"SELECT {', '.join(PRED_COLS)} FROM `{self.cfg.proyecto}.{self.cfg.dataset_staging_ml}.ml_pred_*`"
+                         + cola.replace(" WHERE ", " WHERE STARTS_WITH(_TABLE_SUFFIX, @sufijo) AND ", 1),
+                         sufijo=f"{sufijo_staging(run_id)}_a", **p)
+        except L.ErrorFuente as exc:
+            if "does not match any table" not in str(exc) and "Not found" not in str(exc):
+                raise
+            return df.assign(capa="gold")
+        return st.assign(capa="staging")
 
     def fechas_corte(self, version=None, n=60):
         df = self._q(f"SELECT DISTINCT fecha_corte FROM {self._t(PRED)}" +

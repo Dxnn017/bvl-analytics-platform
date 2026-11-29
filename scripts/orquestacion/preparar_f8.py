@@ -137,6 +137,78 @@ def solicitar_autorizacion(client, *, run_id: str, attempt_id: str, ahora: datet
         return dict(estado="YA_SOLICITADA", uri=f"gs://{CONTROL}/{name}")
 
 
+def intento(etapa: str, ahora: datetime | None = None) -> str:
+    """Intentos distintos por etapa bajo el MISMO run_id: silver-bvl-…, gold-bvl-…, ml-bvl-… (autorizaciones separadas)."""
+    if etapa not in ("silver", "gold", "ml"):
+        raise ValueError("Etapa desconocida")
+    return f"{etapa}-bvl-{(ahora or datetime.now(timezone.utc)):%Y%m%dT%H%M%SZ}"
+
+
+def _pinned_json(client, uri: str):
+    bucket, name = uri[5:].split("/", 1)
+    doc, ref = _ref(client, bucket, name)
+    return doc, ref
+
+
+def verificar_publicacion_silver(client, *, run_id: str, plantilla: str) -> dict:
+    """Publicación Silver OFICIAL de Quality para el run: el recibo (uri de la plantilla) debe declarar este
+    run_id exacto, publicado True, una versión Silver, y esa versión debe ser la vigente en el registro.
+    Devuelve las referencias fijadas (generación + SHA). La sola existencia de un objeto no basta."""
+    if not plantilla:
+        return dict(estado="SIN_CONFIGURAR", motivo="Falta la ruta del recibo de publicación Silver (a ratificar con Quality).")
+    doc, ref = _pinned_json(client, plantilla.replace("{run_id}", run_id))
+    if doc is None:
+        return dict(estado="PENDIENTE", motivo="Sin recibo de publicación Silver para este run_id.")
+    version = doc.get("silver_version") or doc.get("version_id")
+    fallas = [m for ok, m in ((doc.get("run_id") == run_id, "run_id distinto"),
+                              (doc.get("publicado") is True, "publicado no es true"),
+                              (isinstance(version, str) and version.startswith("v"), "sin versión Silver válida")) if not ok]
+    reg, reg_ref = _ref(client, CONTROL, REGISTRO)
+    vigente = (reg or {}).get("version_id") or (reg or {}).get("version")
+    if not fallas and vigente != version:
+        fallas.append("la versión publicada no es la vigente en el registro Silver")
+    if fallas:
+        return dict(estado="NO_VERIFICADO", motivo="; ".join(fallas), recibo=ref)
+    return dict(estado="VERIFICADO", run_id=run_id, silver_version=version, recibo=ref, registro=reg_ref)
+
+
+GOLD_PLANTILLA = f"gs://{CONTROL}/audit/gold/run_id={{run_id}}/resultado_run.json"
+GOLD_EXIGIDOS = ("quality_verified", "bigquery_committed", "reconciliation_verified", "visible_as_production")
+
+
+def verificar_resultado_gold(client, *, run_id: str, attempt_id: str, etiquetas: dict, plantilla: str = GOLD_PLANTILLA) -> dict:
+    """Resultado FINAL de Gold leído del archivo create-only (no del valor que devuelva el workflow:
+    caller_supplied_status_trusted=false). Exige status PUBLISHED, run_id y attempt_id exactos, booleanos
+    `is True` y que la versión aplicada coincida con la etiqueta version_gold vigente de las tablas."""
+    doc, ref = _pinned_json(client, plantilla.replace("{run_id}", run_id))
+    if doc is None:
+        return dict(estado="PENDIENTE", motivo="Sin resultado final de Gold para este run_id.")
+    rep = doc.get("report", doc)
+    aplicada = rep.get("applied_gold_version")
+    fallas = [m for ok, m in ((rep.get("run_id") == run_id, "run_id distinto"),
+                              (rep.get("attempt_id") == attempt_id, "attempt_id distinto"),
+                              (rep.get("status") == "PUBLISHED", "status no es PUBLISHED")) if not ok]
+    fallas += [f"{k} no es true" for k in GOLD_EXIGIDOS if rep.get(k) is not True]
+    mercado = etiquetas.get("mercado_valor_diario")
+    if aplicada is None or aplicada != mercado:
+        fallas.append("la versión aplicada no coincide con la etiqueta version_gold vigente")
+    if fallas:
+        return dict(estado="NO_VERIFICADO", motivo="; ".join(fallas), resultado=ref)
+    return dict(estado="VERIFICADO", run_id=run_id, attempt_id=attempt_id, applied_gold_version=aplicada,
+                versiones_gold=etiquetas, resultado=ref, ml_execution_allowed=rep.get("ml_execution_allowed") is True,
+                metrics=rep.get("metrics") or {})
+
+
+def verificar_autorizacion_ml(client, *, run_id: str, attempt_id: str) -> dict:
+    """ML requiere autorización SEPARADA de Quality para (run_id, intento ML): authorization.json + .sig.
+    Ruta candidata a ratificar: authorizations/ml/run_id=/attempt_id=/. La firma la verifica Quality."""
+    base = f"authorizations/ml/run_id={run_id}/attempt_id={attempt_id}/"
+    auth, sig = _existe(client, CONTROL, base + "authorization.json"), _existe(client, CONTROL, base + "authorization.sig")
+    if auth is None or sig is None:
+        return dict(estado="PENDIENTE_AUTORIZACION_ML", run_id=run_id, attempt_id=attempt_id)
+    return dict(estado="AUTORIZADO_REFERENCIAS_FIJADAS", run_id=run_id, attempt_id=attempt_id, authorization=auth, signature=sig)
+
+
 def resultado_silver(client, *, run_id: str, attempt_id: str) -> dict:
     """Recibo oficial del intento (result.json / failure.json); None si aún no existe."""
     base = f"audit/silver/cotizaciones/run_id={run_id}/attempt_id={attempt_id}/"

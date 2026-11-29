@@ -1,5 +1,6 @@
 import { useT } from "../theme";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
+import { Plegable } from "../components/ui";
 import { motion } from "motion/react";
 import { ArrowRight, BellRing } from "lucide-react";
 import {
@@ -94,6 +95,7 @@ export default function Alertas({ base, rev, ir, nav, setNav, etiqueta }) {
   const nem = nav.nemAlertas ?? "Todos";
   const { data, error, cargando } = useApi("alertas", { ...base, desde: nav.sgDesde, hasta: nav.sgHasta, nemonico: nem }, { version: rev });
   const filtro = nav.sgFiltro ?? FILTROS[0];
+  const [verFilas, setVerFilas] = useState(200);      // con un año de predicciones reales hay miles de cortes
   const set = (k) => (v) => setNav((n) => ({ ...n, [k]: v }));
 
   const filas = useMemo(() => (Array.isArray(data?.filas) ? data.filas : []), [data]);
@@ -161,7 +163,7 @@ export default function Alertas({ base, rev, ir, nav, setNav, etiqueta }) {
                 </>
               )}
             </Panel>
-          <details className="detalle-vista"><summary>Comparar todas las alertas y revisar métricas</summary><div className="stack">
+          <Plegable titulo="Comparar todas las alertas y revisar métricas"><div className="stack">
             <Panel titulo="Score vs. movimiento observado" sub="cortes evaluables · clic para seleccionar" delay={0.08}>
               <div className="legend">{EVALUABLES.map((r) => <span key={r}><b style={{ color: RESULTADO[r].color }}>{{ circle: "●", square: "■", triangle: "▲" }[RESULTADO[r].forma]}</b>{r}</span>)}<span>◯ seleccionada</span></div>
               {m.evaluados ? <Dispersion filas={filas} sel={sel} onSel={(s) => setNav((n) => ({ ...n, foco: s }))}
@@ -192,10 +194,10 @@ export default function Alertas({ base, rev, ir, nav, setNav, etiqueta }) {
             { tipo: m.omisiones ? "warn" : "ok", texto: <>{m.omisiones} movimientos fuertes ocurrieron <b>sin alerta</b>: riesgo que el modelo no cubrió en este periodo.</> },
             m.pendientes > 0 && { tipo: "info", texto: <>{m.pendientes} cortes recientes siguen pendientes: se evaluarán cuando pasen los {etiqueta.horizonte} días.</> },
           ]} decision={<><b>Para decidir:</b> ¿conviene confiar en las alertas? <button className="btn primary" style={{ height: 30 }} onClick={() => ir("desempeno", { nemDes: nem })}>Ver diagnóstico del modelo <ArrowRight size={13} /></button></>} />
-          </div></details>
+          </div></Plegable>
 
 
-          <details className="detalle-vista"><summary>Consultar la tabla de alertas</summary>
+          <Plegable titulo="Consultar la tabla de alertas">
         <Select label="Mostrar en la tabla" value={filtro} onChange={set("sgFiltro")} options={FILTROS} style={{ minWidth: 200 }} />
           <Panel titulo="Alertas por valor y fecha" sub={`${tabla.length} cortes`} delay={0.18}>
             {!tabla.length ? <Aviso tipo="info" titulo="Sin coincidencias">Ningún corte coincide con el filtro de la tabla.</Aviso> : (
@@ -204,24 +206,24 @@ export default function Alertas({ base, rev, ir, nav, setNav, etiqueta }) {
                   <thead><tr><th>Nemónico</th><th>Corte</th><th>Clase predicha</th><th className="num">Score</th><th className="num">Mayor |ret.| {etiqueta.horizonte}d (%)</th>
                     <th>Fecha del movimiento</th><th className="num">Retornos obs.</th><th>Clase observada</th><th>Resultado</th></tr></thead>
                   <tbody>
-                    {tabla.map((f, i) => (
-                      <motion.tr key={clave(f.nemonico, f.fecha_corte)} className={`click ${sel && sel[0] === f.nemonico && sel[1] === f.fecha_corte ? "sel" : ""}`}
-                        onClick={() => setNav((n) => ({ ...n, foco: [f.nemonico, f.fecha_corte] }))}
-                        initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(i, 20) * 0.02 }}>
+                    {tabla.slice(0, verFilas).map((f) => (
+                      <tr key={clave(f.nemonico, f.fecha_corte)} className={`click ${sel && sel[0] === f.nemonico && sel[1] === f.fecha_corte ? "sel" : ""}`}
+                        onClick={() => setNav((n) => ({ ...n, foco: [f.nemonico, f.fecha_corte] }))}>
                         <td className="mono"><b>{f.nemonico}</b></td><td className="mono">{ffecha(f.fecha_corte)}</td>
                         <td><ClaseBadge clase={f.clase} mini /></td><td className="num mono">{fnum(f.score_riesgo, 3)}</td>
                         <td className="num mono">{fnum(f.movimiento_max_pct, 2)}</td><td className="mono">{f.fecha_movimiento ? ffecha(f.fecha_movimiento) : "—"}</td>
                         <td className="num mono">{f.retornos_observados ?? 0}</td>
                         <td>{f.clase_obs ? <ClaseBadge clase={f.clase_obs} mini /> : <span className="dim">—</span>}</td>
                         <td><ResultadoBadge resultado={f.resultado} /></td>
-                      </motion.tr>
+                      </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
             )}
+            {tabla.length > verFilas && <button className="btn" style={{ marginTop: 10 }} onClick={() => setVerFilas((v) => v + 200)}>Ver 200 más de {tabla.length}</button>}
           </Panel>
-          </details>
+          </Plegable>
           <details className="detalle-vista"><summary>Entrenamiento y últimas corridas</summary><Entrenamiento base={base} rev={rev} version={base.version} /></details>
         </>
       )}

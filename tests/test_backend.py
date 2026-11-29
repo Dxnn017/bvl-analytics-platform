@@ -156,7 +156,9 @@ def test_refresco_de_indicadores_y_predicciones_tras_ingesta(plataforma):
     local(filas, p["staging"], dict(log, estado="PROCESADO"))
     e = api.get(f"/api/ingesta/estado/{run_id}").json()
     assert e["estado"] == "PROCESADO" and {m["capa"] for m in e["ml"]} == {"staging"}
-    assert api.get("/api/ml/predicciones", params=dict(run_id=run_id)).json()["total"] == 0   # aún no publicado
+    staging = api.get("/api/ml/predicciones", params=dict(run_id=run_id)).json()
+    assert staging["total"] > 0 and staging["publicadas"] is False and staging["capa"] == "staging"   # visibles, marcadas no publicadas
+    assert api.get("/api/ml/predicciones", params=dict(modelo_version="v1")).json()["filas"][0]["run_id"] != run_id
 
     # Reintento con publicación final → PUBLICADO y la App ve las predicciones nuevas
     local(filas, p["db"], dict(log, attempt_id="2", estado="PUBLICADO", fecha_ejecucion_utc="2026-11-28T10:05:00+00:00"))

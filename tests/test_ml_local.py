@@ -32,6 +32,8 @@ def test_servicio_ml_local_no_es_sintetico_y_se_etiqueta(proyecto, tmp_path):
     assert e["ml_local"]["features_excluidas"] == ["hhi_mercado_fecha"]
     st, r = api.responder(srv, "resumen", BASE)
     assert st == 200 and r["valores"]
+    st, n = api.responder(srv, "nemonicos", BASE)
+    assert st == 200 and n["destacado"] in n["nemonicos"]          # «Por valor» abre en un valor con predicción
     st, c = api.responder(srv, "corridas", {})
     assert st == 200 and c["evaluacion"]["modelo"]["precision_alto"] == 0.5     # evaluación de la corrida local
 

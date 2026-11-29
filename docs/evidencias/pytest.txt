@@ -1,2 +1,3 @@
-95 passed in pytest (backend, analitica, F8, orquestacion, ML local, web-backend)
+120 passed in pytest (backend, analitica, F8, orquestacion v2 con lote BVL y verify_context, ML local, web-backend)
 vitest: Tests 13 passed (13) (web/src/test/app.test.jsx)
+verificacion funcional E2E local (scratchpad/verificar_funciones.py): 22/22 funciones OK

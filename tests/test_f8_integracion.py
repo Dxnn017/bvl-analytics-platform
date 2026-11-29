@@ -196,22 +196,34 @@ def test_fallo_silver_con_motivo(f8):
     assert e["estado"] == "RECHAZADO" and e["motivo"] == "esquema Silver"
 
 
-GOLD_OK = dict(status="BIGQUERY_COMMITTED", metrics=dict(inserted=50, updated=0, unchanged=83080, deleted=0),
+GOLD_OK = dict(status="PUBLISHED", attempt_id="gold-bvl-20261201T100000Z",
+               metrics=dict(inserted=56, updated=0, unchanged=83130, deleted=0),
                previous_gold_version="v01-gold-v3", applied_gold_version="v02-gold-incremental",
-               bigquery_committed=True, visible_as_production=True, quality_verified=True)
+               bigquery_committed=True, visible_as_production=True, quality_verified=True, reconciliation_verified=True)
 
 
 def test_publicado_solo_con_confirmacion_y_version_vigente(f8):
-    e = _ciclo(f8, "STAGING_VALIDADO_NO_PUBLICADO", dict(nuevas=50), gold=GOLD_OK)
-    assert e["estado"] == "PUBLICADO" and e["gold"]["metrics"]["inserted"] == 50
+    e = _ciclo(f8, "STAGING_VALIDADO_NO_PUBLICADO", dict(nuevas=56), gold=GOLD_OK)
+    assert e["estado"] == "PUBLICADO" and e["gold"]["metrics"]["inserted"] == 56
     assert e["etapas"][-1] == dict(etapa="BIGQUERY", estado="OK", detalle="version_gold vigente v02-gold-incremental")
 
 
 @pytest.mark.parametrize("cambio", [dict(visible_as_production=False), dict(bigquery_committed=False),
-                                    dict(applied_gold_version="otra-version")])
+                                    dict(applied_gold_version="otra-version"), dict(reconciliation_verified=False),
+                                    dict(status="LOCAL_STAGING_READY"), dict(bigquery_committed="true"),
+                                    dict(visible_as_production=1)])
 def test_no_publicado_sin_confirmacion_oficial(f8, cambio):
     e = _ciclo(f8, "STAGING_VALIDADO_NO_PUBLICADO", dict(nuevas=50), gold=dict(GOLD_OK, **cambio))
     assert e["estado"] == "PROCESADO" and e["gold"]["publicado_confirmado"] is False
+
+
+def test_resultado_gold_de_otro_run_no_se_acepta(f8):
+    c = enviar(f8.api, smv()).json()
+    f8.gcs.poner(f"gs://{CONTROL}/app/indice/preflight_id={c['preflight_id']}.json", {"run_id": RUN})
+    f8.gcs.poner(f"gs://{CONTROL}/audit/silver/cotizaciones/run_id={RUN}/attempt_id=s1/result.json",
+                 {"estado": "STAGING_VALIDADO_NO_PUBLICADO", "reporte_incremental": {}})
+    f8.gcs.poner(f"gs://{CONTROL}/audit/gold/run_id={RUN}/resultado_run.json", {"report": dict(GOLD_OK)})   # sin run_id
+    assert f8.api.get(f"/api/ingesta/estado/{c['preflight_id']}").status_code == 400
 
 
 def test_seguimiento_por_run_id_oficial(f8):

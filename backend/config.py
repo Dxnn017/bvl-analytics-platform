@@ -148,5 +148,7 @@ def cargar(entorno: dict | None = None) -> Config:
         # Por defecto, el índice que escribe el promotor candidato (scripts/orquestacion/promotor_landing_bronze.py).
         run_index_template=(e.get("RUN_INDEX_URI_TEMPLATE") or "").strip()
         or f"gs://{e.get('CONTROL_BUCKET') or 'bvl26-control-7f3a9c'}/index/landing/preflight_id={{preflight_id}}.json",
-        gold_result_template=(e.get("GOLD_RESULT_URI_TEMPLATE") or "").strip() or None,
+        # Ruta del resultado final confirmado de Gold (propuesta de Piero, create-only; pendiente de ratificar por Liz).
+        gold_result_template=(e.get("GOLD_RESULT_URI_TEMPLATE") or "").strip()
+        or f"gs://{e.get('CONTROL_BUCKET') or 'bvl26-control-7f3a9c'}/audit/gold/run_id={{run_id}}/resultado_run.json",
     )

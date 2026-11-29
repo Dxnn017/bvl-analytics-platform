@@ -255,7 +255,8 @@ class ServicioBackend:
         elif wf["estado"] in ("FAILED", "CANCELLED") or res.get("estado") == RECHAZADO:
             estado, fase = RECHAZADO, res.get("fase") or wf.get("paso") or "WORKFLOW"
             motivo = res.get("motivo") or wf.get("error") or "El workflow terminó con error."
-        elif wf["estado"] == "SUCCEEDED" or len(staging):
+        elif wf["estado"] == "SUCCEEDED" or (len(staging) and wf["estado"] not in ("QUEUED", "ACTIVE")):
+            # Procesado solo con el workflow terminado (sus etapas ya están): staging sin cierre = aún en proceso.
             estado, fase = PROCESADO, res.get("fase") or ("ML_STAGING" if len(staging) else "GOLD")
         elif wf["estado"] in ("QUEUED", "ACTIVE"):
             estado, fase = EN_PROCESO, wf.get("paso") or "WORKFLOW"
@@ -274,6 +275,30 @@ class ServicioBackend:
         return df[m.isna() | (m.astype("string").str.strip() == "")] if moneda == "SIN_MONEDA" else df[m == moneda]
 
     def indicadores_mercado(self, desde=None, hasta=None, nemonicos=None, run_id=None, dias=90, moneda=None) -> dict:
+        """Con BigQuery se cachea 10 min por parámetros (Gold cambia solo al publicar; /api/refrescar lo vacía).
+        En local no: el orquestador local publica snapshots en segundos y la demo debe verlos al instante."""
+        if not self.cfg.lee_bigquery:
+            return self._indicadores_mercado(desde, hasta, nemonicos, run_id, dias, moneda)
+        from scripts.integration.api import limpiar     # se cachea ya serializable: evita reconvertir ~6 500 filas
+        clave = ("indicadores", desde, hasta, str(nemonicos), run_id, int(dias), moneda)
+        return self._cacheado(clave, lambda: limpiar(self._indicadores_mercado(desde, hasta, nemonicos, run_id, dias, moneda)))
+
+    def precalentar(self) -> dict:
+        """Deja en caché lo que la web pide al abrir (Mercado 90 días y la analítica del último año)."""
+        hechos = {}
+        try:
+            self.indicadores_mercado(dias=90)
+            hechos["mercado"] = True
+            _, hi = self.consultas.rango_fechas()
+            anio = pd.Timestamp(hi).year
+            for tema in ("mercado", "sab", "empresas"):
+                self.analitica(tema, f"{anio}-01-01", f"{anio}-12-31")
+                hechos[tema] = anio
+        except Exception as exc:  # noqa: BLE001 - la precarga nunca debe tumbar el backend
+            hechos["error"] = str(exc)[:200]
+        return hechos
+
+    def _indicadores_mercado(self, desde=None, hasta=None, nemonicos=None, run_id=None, dias=90, moneda=None) -> dict:
         if moneda and not (moneda.isascii() and moneda.replace("_", "").isalpha() and moneda.isupper() and len(moneda) <= 20):
             raise ErrorParametro("moneda inválida: usa el código de Gold (SOLES, DOLARES, PEN…) o SIN_MONEDA.")
         lo, hi = self.consultas.rango_fechas()
@@ -365,7 +390,9 @@ class ServicioBackend:
                                          modelo_version or None, min(int(limite or 500), 5000))
         conteo = (df.groupby("etiqueta_riesgo")["nemonico"].nunique().reindex(CLASES).fillna(0).astype(int).to_dict()
                   if len(df) else {c: 0 for c in CLASES})
-        return dict(filas=_registros(df), conteo_por_clase=conteo, total=int(len(df)),
+        publicadas = not len(df) or "capa" not in df or bool((df["capa"] == "gold").all())
+        return dict(filas=_registros(df), conteo_por_clase=conteo, total=int(len(df)), publicadas=publicadas,
+                    capa="gold" if publicadas else "staging",
                     fechas_corte=self.consultas.fechas_corte(modelo_version or None),
                     nota="Para filas sin cambios entre corridas se conserva el run_id original de la predicción.")
 

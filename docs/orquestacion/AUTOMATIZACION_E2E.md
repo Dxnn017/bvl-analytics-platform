@@ -39,12 +39,32 @@ Web ◀── seguimiento: índice + recibos Silver/Gold + registro ML ── re
 | Job ML | `scripts/ml/empaquetar_dataproc.py`, subworkflow `ml_riesgo` | Matthew | listo |
 | Seguimiento y refresco en la web | `backend/seguimiento_gcp.py`, `web/src/views/Lotes.jsx` | Matthew | listo |
 
+## Correcciones v2 (revisión de Daniela, Piero y Liz)
+
+| Observación | Corrección aplicada |
+|---|---|
+| El manifest pendiente no podía aprobarse después (create-only) | Dos objetos inmutables: `candidate.json` (siempre, nunca aprobado) y `manifest.json` oficial, creado solo tras la aprobación verificada; fija el candidato por uri + generación + SHA |
+| Un reintento tras fallo parcial cambiaba `creado_utc` | Todo documento se reconstruye con el `creado_utc` del claim: el reintento produce bytes idénticos (probado cortando en cada etapa) |
+| `quality_approved=true` solo porque la política diga «APROBADA» | Exige la política y su firma fijadas, verificadas por el verificador de Quality (KMS); vinculada a `emitida_por`, `version` y vigencia al recibir el lote. Sin verificador configurado, nada se aprueba |
+| Índice con `attempt_id: null` | Índice solo de identidad (sin intentos ni estado); los estados salen del manifest oficial y de los recibos |
+| Gold se lanzaba si existía un objeto | `/verificar-publicacion-silver`: recibo con el `run_id` exacto, `publicado is True`, versión Silver = vigente en el registro, fijado por generación + SHA |
+| ML con controles débiles | Gold se verifica desde su `resultado_run.json` final (no desde la respuesta del workflow): PUBLISHED, run/attempt exactos, cuatro booleanos `is True`, versión = etiqueta; ML además exige `ml_execution_allowed` y autorización ML separada; `--enable-final-gold-write false` fijo |
+| Intentos | Un `run_id`; intentos `silver-bvl-…`, `gold-bvl-…`, `ml-bvl-…` |
+| Seguimiento web | `is True` estricto, `run_id` exacto, `status == PUBLISHED` y conciliación |
+| Prueba BVL | Lote BVL representativo (MetadatosFuente, moneda S/ y US$, campos derivados) validado con `cotizaciones_gcs_f8_io.verify_context` |
+
+Gold: `GOLD_WORKFLOW=bvl-gold-incremental-f8` y `GOLD_RESULT_URI_TEMPLATE=gs://bvl26-control-7f3a9c/audit/gold/run_id={run_id}/resultado_run.json` (propuesta de Piero, pendiente de Liz).
+
 ## Qué debe ratificar el equipo
 
-1. **Quality — política recurrente** (`BVL-QUALITY-POLITICA-RECURRENTE-COTIZACIONES-v1`), fijada por
-   uri + generación + SHA en `POLITICA_QUALITY_REF`:
-   `{schema_version, estado: "APROBADA", datasets: [...], vigente_hasta_utc, max_bytes_por_lote, max_registros_por_lote}`.
-   Sin ella el promotor deja el Bronze en `BRONZE_PENDIENTE_QUALITY` (no se procesa).
+1. **Quality — política recurrente** (`BVL-QUALITY-POLITICA-RECURRENTE-COTIZACIONES-v1`) y su firma, fijadas
+   por uri + generación + SHA en `POLITICA_QUALITY_REF` (`uri, generation, sha256, signature_uri,
+   signature_generation, signature_sha256`): `{schema_version, estado: "APROBADA", emitida_por, version, datasets,
+   vigente_desde_utc, vigente_hasta_utc, max_bytes_por_lote, max_registros_por_lote}`, más el **verificador** de la
+   firma (`verificador_quality()` en `scripts/orquestacion/servicio.py`, hoy `None` a propósito). Sin ambos, el
+   lote queda como candidato Bronze.
+   Recibo de publicación Silver (`SILVER_PUBLICACION_URI_TEMPLATE`): `{run_id, publicado: true, silver_version}`.
+   Autorización ML: `authorizations/ml/run_id=/attempt_id=/authorization.json|.sig`.
 2. **Quality — solicitud de autorización**: `requests/recurrent/silver/cotizaciones/run_id=/attempt_id=/request.json`;
    Quality responde con `authorizations/.../authorization.json|.sig` y `events/approved/f8/supervised/silver/.../execution_context.json` (rutas del run real).
 3. **Daniela — convención de run_id** (`<fuente>-<fecha_lote>-<sha10>-<UTC>Z`, observada en el run real) y

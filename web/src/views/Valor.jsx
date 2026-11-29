@@ -74,7 +74,7 @@ function lecturaDelGrafico(indicador, data) {
 export default function Valor({ base, rev, ir, nav, setNav }) {
   const T = useT();
   const { data: lista } = useApi("nemonicos", base, { version: rev });
-  const nemonico = nav.nemonico ?? lista?.nemonicos?.[0];
+  const nemonico = nav.nemonico ?? lista?.destacado ?? lista?.nemonicos?.[0];
   const { data, error, cargando } = useApi("serie", { ...base, nemonico, desde: nav.desde, hasta: nav.hasta },
     { activo: !!nemonico, version: rev });
   const [indicador, cambiarIndicador] = useState("Precio");
@@ -143,7 +143,7 @@ export default function Valor({ base, rev, ir, nav, setNav }) {
               <defs><linearGradient id="relleno-precio" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={T.price} stopOpacity={.38}/><stop offset="100%" stopColor={T.price} stopOpacity={.02}/></linearGradient></defs>
               <CartesianGrid stroke={T.grid} vertical={false} />
               {ejeX(T, data.desde, data.hasta)}
-              <YAxis width={ANCHO_Y} domain={["auto", "auto"]} tickFormatter={(v) => fnum(v, 0)} tickLine={false} axisLine={false} />
+              <YAxis width={ANCHO_Y} domain={["auto", "auto"]} tickFormatter={(v) => fnum(v, Math.abs(v) < 10 ? 2 : 0)} tickLine={false} axisLine={false} />
               {data.sin_cotizacion.map((f) => <ReferenceLine key={f} x={ts(f)} stroke={T.gap} strokeDasharray="2 4" />)}
               <Tooltip cursor={cursorDe(T)} content={({ active, payload }) => {
                 const p = payload?.[0]?.payload;

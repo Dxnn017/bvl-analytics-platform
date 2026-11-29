@@ -36,22 +36,40 @@ python -m pytest -q
 
 Repetir el segundo comando registra otra ejecución con cero inserciones y actualizaciones. En la app, pulsar «↻ Actualizar datos» (o recargar) y seleccionar la última fecha para ver las nuevas cotizaciones. En la serie de SIM0, la corrección del 30 de mayo cambia el hash. `DATA_BACKEND=sample` es el valor predeterminado y `ML_DB` permite seleccionar otra base SQLite. Para una ubicación distinta, proporcionar también `--db` al pipeline.
 
-### Web de análisis (React)
+### Web de análisis (React) — interfaz principal
 
-Interfaz principal para la exposición: React + Vite, gráficos Recharts con cursor sincronizado entre paneles y animaciones con Motion (respeta «reducir movimiento» del sistema). Se alimenta de una API HTTP **de solo lectura** (`scripts/integration/api.py`, Starlette) que expone los mismos métodos de `scripts/integration/lectura.py`; por eso `DATA_BACKEND=sample|bigquery` funciona igual que en Streamlit y ninguna acción de la web entrena ni predice.
+Un solo servidor, `backend.api` (FastAPI), sirve la web React compilada (`web/dist`) y toda la API: lecturas Gold en
+BigQuery, analítica, ingesta con el contrato F8, seguimiento por `run_id` y resultados ML. Ninguna vista entrena,
+predice ni escribe en Silver/Gold.
 
-Requiere Node.js 22+ (probado con 24). Con la muestra ya generada (ver abajo):
+**Demo en un comando** (Windows; requiere `gcloud auth application-default login`, `.venv` y Node 22+):
 
-```bash
-cd web && npm install && npm run build && cd ..
-python -m scripts.integration.api              # http://127.0.0.1:8000 (API + web compilada)
+```powershell
+powershell -ExecutionPolicy Bypass -File .\demo.ps1          # http://localhost:8081
 ```
 
-Desarrollo con recarga en caliente: dejar la API corriendo y, en otra terminal, `cd web && npm run dev` (http://localhost:5173, redirige `/api` al puerto 8000). Pruebas del frontend: `cd web && npm test`.
+Compila la web si cambió, genera la primera vez las predicciones ML locales sobre Gold real
+(`python -m backend.ml_local`), precarga la caché y abre el navegador. Equivale a:
 
-Cuatro vistas: resumen del mercado, análisis por valor, seguimiento de alertas y **desempeño del modelo** (semáforo de confianza, precisión/recall explicados con ejemplos, lift frente al azar, matriz de los cuatro resultados con su impacto, tendencia semanal y acciones sugeridas; criterios provisionales visibles). Incluye guía de pasos, lectura rápida en lenguaje simple, glosario y tema claro/oscuro.
+```powershell
+cd web; npm ci; npx vite build; cd ..
+$env:BVL_LECTURAS="bigquery"; $env:BVL_ML_LOCAL="outputs/tmp/ml_gold_real"; python -m backend.api --port 8081
+```
 
-Endpoints (GET): `/api/estado`, `/api/fechas`, `/api/nemonicos`, `/api/resumen`, `/api/serie`, `/api/alertas`, `/api/desempeno`, `/api/posterior`, `/api/corridas`; `POST /api/refrescar` vacía la caché de BigQuery. Los errores llegan como `{"error": "...", "tipo": "parametro|muestra|fuente"}` con 400/503 y se muestran en español; no hay cambio silencioso de origen.
+| Vista | Qué muestra | Fuente |
+|---|---|---|
+| Mercado | KPIs del día, OHLC, retorno, volatilidad 20 d, filtros de fecha y moneda, antes vs. después por `run_id`, HHI SAB | `GET /api/indicadores/mercado` |
+| Analítica | Actividad y amplitud mensual, distribución de retornos por clase de riesgo, riesgo vs. retorno, SAB (ranking, comparación), empresas (rentabilidad, endeudamiento, evolución trimestral) | `GET /api/analitica/{mercado,sab,empresas}` |
+| Riesgo del día · Por valor · Predicciones | Predicciones Spark MLlib, alertas y su seguimiento, desempeño frente al baseline, cómo funciona el modelo (importancias, métricas por clase) | `GET /api/{estado,resumen,serie,alertas,desempeno,corridas}` |
+| Empresas | Informes financieros por empresa | `GET /api/empresas` |
+| Cargar datos · Seguimiento | Prevalidación oficial F8, depósito en el landing, ciclo Validado → Recibido → Procesado → Publicado con los recibos oficiales; refresco automático al publicar | `POST /api/ingesta/*`, `GET /api/ingesta/estado/{id}` |
+
+Modos (`backend/config.py`): `BVL_ENV=local` = muestra sintética + orquestador local; `BVL_LECTURAS=bigquery` con
+`BVL_ENV=local` = solo lectura de BigQuery (carga deshabilitada); `BVL_ENV=gcp` = landing GCS + seguimiento por
+recibos (despliegue: `docs/despliegue/CLOUD_RUN_BACKEND.md`). `BVL_ML_LOCAL` muestra predicciones locales
+etiquetadas «no publicado» hasta que el workflow publique las oficiales. Pruebas: `python -m pytest -q`
+y `cd web && npm test`. Automatización de punta a punta: `docs/orquestacion/AUTOMATIZACION_E2E.md`;
+job ML en Dataproc: `docs/ml/CONTRATO_ML_DATAPROC.md`; guion de la exposición: `docs/GUION_DEMO.md`.
 
 ### Web de análisis (Streamlit)
 

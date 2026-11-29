@@ -43,6 +43,8 @@ def crear_app(servicio: S.ServicioBackend | None = None, vistas: W.Servicio | No
     app = FastAPI(title="BVL Analytics · Backend", version="1.0",
                   description="Ingesta JSON SMV, seguimiento por run_id, indicadores Gold y resultados ML.")
     estado = {"servicio": servicio}
+    from fastapi.middleware.gzip import GZipMiddleware
+    app.add_middleware(GZipMiddleware, minimum_size=2048)     # Mercado/Empresas pesan 1–2 MB sin comprimir
 
     def srv() -> S.ServicioBackend:
         if estado["servicio"] is None:
@@ -100,6 +102,7 @@ def crear_app(servicio: S.ServicioBackend | None = None, vistas: W.Servicio | No
 
     for n in W.RUTAS:
         app.add_api_route(f"/api/{n}", lectura_web(n), methods=["GET"], tags=["web (solo lectura)"])
+    app.state.servicio, app.state.vistas = srv, vistas_srv
 
     @app.post("/api/refrescar", tags=["web (solo lectura)"])
     def refrescar():
@@ -176,9 +179,25 @@ def main():
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=int(os.getenv("PORT", "8080")))
     a = p.parse_args()
+    import threading
     import uvicorn
-    print(f"BVL backend · BVL_ENV={os.getenv('BVL_ENV', 'local')} · http://{a.host}:{a.port}/docs")
-    uvicorn.run("backend.api:app", host=a.host, port=a.port, log_level="info")
+    print(f"BVL backend · BVL_ENV={os.getenv('BVL_ENV', 'local')} · web http://{a.host}:{a.port} · docs /docs")
+    if os.getenv("BVL_PRECALENTAR", "1") != "0":
+        threading.Thread(target=_precalentar, daemon=True).start()
+    uvicorn.run(app, host=a.host, port=a.port, log_level="info")
+
+
+def _precalentar():
+    """Precarga en segundo plano lo que la web pide al abrir, para que la demo responda al instante."""
+    try:
+        s = app.state.servicio()
+        if not s.cfg.lee_bigquery:
+            return
+        hechos = s.precalentar()
+        W.responder(app.state.vistas(), "estado", {})
+        print(f"BVL backend · caché precargada: {hechos}", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"BVL backend · precarga omitida: {exc}", flush=True)
 
 
 if __name__ == "__main__":
