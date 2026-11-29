@@ -186,6 +186,10 @@ class Gate:
         require(raw_file(self.path)==self.raw and raw_file(self.sig)==self.signature and git_commit(self.e.repo)==self.e.commit,'Autorizacion o commit sustituido')
 
 
+class FinalJobGetForbidden(PermissionError):
+    pass
+
+
 class Cloud:
     def __init__(self,e,guard,*,executor=False,release_operator=None):
         self.e=e; self.guard=guard; self.credentials={}; guard()
@@ -212,6 +216,8 @@ class Cloud:
         c=self.refresh(sa)
         with AuthorizedSession(c,max_refresh_attempts=0) as h: r=h.request(method,url,timeout=60,allow_redirects=False,**kwargs)
         self.guard()
+        if allow404 and method=='GET' and r.status_code==403:
+            raise FinalJobGetForbidden('GET previo FINAL HTTP 403')
         if allow404 and r.status_code==404: return None
         require(r.status_code==200,method+' HTTP '+str(r.status_code)+' '+r.text[:1500]); return r.json()
     def get_job(self,jid,missing=False):
@@ -320,7 +326,14 @@ def audit_final(e,g,cloud):
 
 def execute(e,g,cloud):
     marker=e.journal/'final_5549.intent.json'; cfg=e.config(g.hash); intent={'job_id':e.jid,'authorization_sha256':g.hash,'scope_sha256':digest(e.scope),'configuration':{'query':cfg}}
-    old=cloud.get_job(e.jid,missing=True)
+    try:
+        old=cloud.get_job(e.jid,missing=True)
+    except FinalJobGetForbidden:
+        require(not marker.exists(),'GET 403 con intencion previa: no reenviar')
+        cloud.inventory(False)
+        g.check()
+        print('FINAL_GET403_INVENTARIO_ESTRICTO_OK',flush=True)
+        old=None
     if old is not None:
         require(marker.is_file() and read_json(raw_file(marker))==intent,'Job FINAL existente sin intencion exacta; detener')
         print('FINAL_EXISTENTE_NO_REENVIAR',e.jid,old['status']['state']); return
