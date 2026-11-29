@@ -1,0 +1,13 @@
+.venv/
+.git/
+**/__pycache__/
+web/node_modules/
+web/dist/
+outputs/
+data/
+notebooks/
+docs/
+tests/
+.pytest_cache/
+*.log
+.streamlit/secrets.toml
