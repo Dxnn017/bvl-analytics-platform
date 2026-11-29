@@ -97,3 +97,80 @@ def ejecutar_productivo(*args, **kwargs):
     raise PermissionError(
         "T21_BIGQUERY_PENDING_QUALITY_AUTHORIZATION"
     )
+
+
+def recuperar_job(cliente, jid):
+    from google.api_core.exceptions import NotFound
+
+    try:
+        job = cliente.get_job(
+            jid,
+            project=PROJECT,
+            location=REGION,
+            retry=None,
+            timeout=60,
+        )
+    except NotFound:
+        return None
+
+    raw = job.to_api_repr()
+    ref = raw["jobReference"]
+
+    if (
+        ref["projectId"] != PROJECT
+        or ref["location"] != REGION
+        or ref["jobId"] != jid
+    ):
+        raise ValueError("Identidad de job incompatible")
+
+    return job
+
+
+def estado_recuperacion(cliente, jid, marcador):
+    from pathlib import Path
+
+    job = recuperar_job(cliente, jid)
+
+    if job is None:
+        if Path(marcador).exists():
+            raise RuntimeError(
+                "JOB_INCIERTO: BLOCK_AND_RECOVER"
+            )
+
+        return {
+            "status": "NOT_SUBMITTED",
+            "job_id": jid,
+            "confirmed": False,
+        }
+
+    raw = job.to_api_repr()
+    estado = raw["status"]
+
+    if estado.get("errorResult") or estado.get("errors"):
+        raise RuntimeError(
+            "JOB_FAILED: conservar reserva"
+        )
+
+    return {
+        "status": estado["state"],
+        "job_id": jid,
+        "confirmed": estado["state"] == "DONE",
+        "job": raw,
+    }
+
+
+def registrar_intencion(ruta, documento):
+    import json
+    import os
+
+    raw = json.dumps(
+        documento,
+        sort_keys=True,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode()
+
+    with open(ruta, "xb") as archivo:
+        archivo.write(raw)
+        archivo.flush()
+        os.fsync(archivo.fileno())
