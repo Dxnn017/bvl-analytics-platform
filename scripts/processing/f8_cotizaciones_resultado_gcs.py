@@ -122,3 +122,70 @@ def persist_result(client, *, run_id, attempt_id, audit_prefix, stage_uri, repor
         "audit_sha256": hashlib.sha256(raw).hexdigest(),
         "stage_uri": payload["stage_uri"],
     }
+
+
+def serialize_failure(run_id, attempt_id, audit_prefix, stage_uri, *, current, dataset, error):
+    """Recibo de fallo informativo, INDEPENDIENTE de result.json.
+
+    No concede un nuevo intento; Quality debe conciliar el lock y claim
+    originales. Los errores no incluyen datos Bronze ni contenido sensible.
+    """
+    expected_audit, expected_stage = expected_paths(run_id, attempt_id)
+    must(audit_prefix == expected_audit and stage_uri.rstrip('/') == expected_stage,
+         'Intento de fallo fuera del alcance')
+    must(dataset in ('bvl/cotizaciones', 'smv/cotizaciones'), 'Dataset invalido')
+    must(type(current) is str and current.startswith(
+        f'gs://{SILVER}/versions/mercado_diario/cotizaciones/version='),
+        'Referencia Silver no oficial')
+    must(isinstance(error, (Exception, SystemExit)), 'Error ausente')
+    message = str(error).splitlines()[0][:200]
+    base = f'gs://{CONTROL}/locks/recurrent/silver/cotizaciones/run_id={run_id}/'
+    payload = {
+        'schema_version': 'BVL-F8-ATTEMPT-FAILURE-CANDIDATO-v1',
+        'estado': 'FALLO', 'publicado': False, 'requiere_conciliacion_quality': True,
+        'run_id': run_id, 'attempt_id': attempt_id, 'dataset': dataset,
+        'silver_version_uri': current,
+        'audit_uri': expected_audit + 'failure.json',
+        'stage_uri': expected_stage + '/',
+        'active_lock_uri': base + 'active.json',
+        'persistent_claim_uri': base + f'attempt_id={attempt_id}/claim.json',
+        'error_type': type(error).__name__,
+        'error_summary': message,
+        'error_sha256': hashlib.sha256(str(error).encode('utf-8', errors='replace')).hexdigest(),
+        'retries_automaticos': 0,
+        'cleanup_automatico': False,
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(',', ':'),
+                     ensure_ascii=False, allow_nan=False).encode('utf-8')
+    must(len(raw) <= MAX_RESULT_BYTES, 'Recibo de fallo excesivo')
+    return payload, raw
+
+
+def persist_failure(client, *, run_id, attempt_id, audit_prefix, stage_uri,
+                    current, dataset, error):
+    """Create-only + verify generation. NO modifica active/claim/current ni stage.
+
+    Si failure.json ya existe, falla cerrado (nunca se sobrescribe).
+    El llamador mantiene el error original y deja la recuperacion a Quality.
+    """
+    payload, raw = serialize_failure(run_id, attempt_id, audit_prefix, stage_uri,
+                                     current=current, dataset=dataset, error=error)
+    name = payload['audit_uri'].split(f'gs://{CONTROL}/', 1)[1]
+    bucket = client.bucket(CONTROL)
+    blob = bucket.blob(name)
+    blob.upload_from_string(raw, content_type='application/json',
+                            if_generation_match=0, retry=None)
+    blob.reload(retry=None)
+    generation = blob.generation
+    must(generation is not None and str(generation).isdigit() and int(generation) > 0,
+         'Recibo sin generacion')
+    verified = bucket.blob(name, generation=int(generation)).download_as_bytes(
+        if_generation_match=int(generation), retry=None)
+    must(verified == raw, 'Recibo de fallo no corresponde a bytes escritos')
+    latest = bucket.blob(name)
+    latest.reload(retry=None)
+    must(str(latest.generation) == str(generation), 'Recibo de fallo cambiado')
+    return {'estado': 'FALLO', 'publicado': False, 'requiere_conciliacion_quality': True,
+            'audit_uri': payload['audit_uri'], 'audit_generation': str(generation),
+            'audit_sha256': hashlib.sha256(raw).hexdigest(),
+            'run_id': run_id, 'attempt_id': attempt_id}

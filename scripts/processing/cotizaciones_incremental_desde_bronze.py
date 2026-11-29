@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from functools import reduce
 from pathlib import Path
 from uuid import uuid4
+from pyspark.sql.types import DateType, TimestampType, StringType
 
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
@@ -22,9 +23,9 @@ except ModuleNotFoundError:
     from cotizaciones_gcs_f8_io import verify_context, exists_prefix, fingerprint_prefix
 
 try:
-    from scripts.processing.f8_cotizaciones_resultado_gcs import persist_result
+    from scripts.processing.f8_cotizaciones_resultado_gcs import persist_result, persist_failure
 except ModuleNotFoundError:
-    from f8_cotizaciones_resultado_gcs import persist_result
+    from f8_cotizaciones_resultado_gcs import persist_result, persist_failure
 
 try:
     from scripts.processing.f8_cotizaciones_preclaim_candidato import (
@@ -110,13 +111,14 @@ def load_bronze(spark, paths, when, verified_documents=None, dataset="smv/cotiza
         F.col("Valor").alias("valor"),
         F.col("Descripcion").alias("descripcion"),
         F.col("FechaAnterior").alias("fecha_anterior_raw"),
-        F.col("Cierre_Anterior").cast("double").alias("cierre_anterior"),
-        F.col("Cierre_Actual").cast("double").alias("cierre_actual"),
-        F.col("Apertura_Actual").cast("double").alias("apertura_actual"),
-        F.col("Maxima_Actual").cast("double").alias("maxima_actual"),
-        F.col("Minima_Actual").cast("double").alias("minima_actual"),
-        F.col("Promedio_Actual").cast("double").alias("promedio_actual"),
-        F.col("Monto_Negociado").cast("double").alias("monto_negociado"),
+        # Conservar cifras como texto fuente hasta conocer el tipo REAL de Silver.
+        F.col("Cierre_Anterior").cast("string").alias("cierre_anterior"),
+        F.col("Cierre_Actual").cast("string").alias("cierre_actual"),
+        F.col("Apertura_Actual").cast("string").alias("apertura_actual"),
+        F.col("Maxima_Actual").cast("string").alias("maxima_actual"),
+        F.col("Minima_Actual").cast("string").alias("minima_actual"),
+        F.col("Promedio_Actual").cast("string").alias("promedio_actual"),
+        F.col("Monto_Negociado").cast("string").alias("monto_negociado"),
         F.col("FechaRegistro").alias("fecha_registro_raw")
     ]
     if dataset == 'bvl/cotizaciones':
@@ -139,6 +141,113 @@ def load_bronze(spark, paths, when, verified_documents=None, dataset="smv/cotiza
                 .withColumn('fecha_registro_derivada', F.lit(True)))
     return df
 
+
+
+# El Silver real (Parquet fijado por Quality) define el contrato de columnas/tipos.
+# Estos campos BVL son extension aditiva; nunca se imputan precios historicos.
+_LINEAGE = {
+    'fuente': ('string', 'SMV'),
+    'fecha_ingesta': ('date', None),
+    'moneda': ('string', None),
+    'descripcion_derivada': ('boolean', False),
+    'fecha_registro_derivada': ('boolean', False),
+}
+_RAW_INPUT_ONLY = frozenset({'fecha_cotizacion_raw', 'fecha_anterior_raw',
+                              'fecha_registro_raw', 'Moneda'})
+_NUMERIC = frozenset({'apertura_actual', 'cierre_actual', 'cierre_anterior',
+                      'maxima_actual', 'minima_actual', 'promedio_actual',
+                      'monto_negociado'})
+_POSTCLAIM_AUDIT = None  # un driver/un intento. No es persistencia ni capacidad Quality.
+
+
+def align_to_official_silver(old, new, *, dataset):
+    """Alinea TODO el lote con old.schema (real, leido de Parquet). Fail closed.
+
+    Nunca modifica current.json ni el DataFrame historico original. Conserva las
+    columnas del contrato historico y agrega solo extensiones de procedencia.
+    """
+    if dataset not in ('bvl/cotizaciones', 'smv/cotizaciones'):
+        raise RuntimeError('Dataset de alineacion no autorizado')
+    historic = {f.name: f.dataType for f in old.schema.fields}
+    required = {'fecha_cotizacion', 'valor', 'fecha_registro'} | _NUMERIC
+    if not required.issubset(historic):
+        raise RuntimeError('Silver historico incompatible: columnas requeridas ausentes: '
+                           + str(sorted(required - set(historic))))
+    if 'fecha_registro_raw' not in new.columns and 'fecha_registro' not in new.columns:
+        raise RuntimeError('Nuevo lote no contiene fecha de registro verificable')
+    if 'fecha_registro' not in new.columns:
+        target = historic['fecha_registro']
+        src = F.trim(F.col('fecha_registro_raw'))
+        if isinstance(target, DateType):
+            expression = F.to_date(F.substring(src, 1, 10), 'dd/MM/yyyy')
+        elif isinstance(target, TimestampType):
+            # Solo para una version historica TIMESTAMP: preservar hora y AM/PM.
+            normalized = F.regexp_replace(
+                F.regexp_replace(src, r'(?i)\s+a\.\s*m\.?$', ' AM'),
+                r'(?i)\s+p\.\s*m\.?$', ' PM')
+            expression = F.coalesce(
+                F.to_timestamp(normalized, 'dd/MM/yyyy hh:mm:ss a'),
+                F.to_timestamp(normalized, 'dd/MM/yyyy HH:mm:ss'))
+        else:
+            raise RuntimeError('Tipo historico de fecha_registro no soportado: '
+                               + target.simpleString())
+        new = new.withColumn('fecha_registro', expression)
+    if ('fecha_registro_raw' in new.columns and
+        new.filter(F.col('fecha_registro_raw').isNotNull() &
+                   F.col('fecha_registro').isNull()).limit(1).count()):
+        raise RuntimeError('FechaRegistro BVL no convertible al tipo historico')
+
+    # old es una vista, no un destino. Solo se incorporan metadatos conocidos.
+    for name, (dtype, default) in _LINEAGE.items():
+        if name in new.columns and name not in old.columns:
+            old = old.withColumn(name, F.lit(default).cast(dtype))
+        if name in old.columns and name not in new.columns:
+            if name == 'fuente':
+                new = new.withColumn(name, F.lit('BVL' if dataset == 'bvl/cotizaciones' else 'SMV'))
+            elif name == 'fecha_ingesta':
+                raise RuntimeError('Falta fecha_ingesta del lote')
+            else:
+                new = new.withColumn(name, F.lit(default).cast(dtype))
+    unexpected = set(new.columns) - set(old.columns) - _RAW_INPUT_ONLY
+    if unexpected:
+        raise RuntimeError('Nuevo lote trae columnas no acreditadas: ' + str(sorted(unexpected)))
+    missing = set(old.columns) - set(new.columns)
+    if missing:
+        raise RuntimeError('No se permite rellenar columnas historicas desconocidas: '
+                           + str(sorted(missing)))
+
+    # F6 guarda date para FechaRegistro y puede guardar string para montos.
+    # No inferir la clase de la columna por nombre: usar exactamente los Parquet oficiales.
+    for field in old.schema.fields:
+        name = field.name
+        origin = F.col(name)
+        if new.schema[name].dataType != field.dataType:
+            # Los valores numericos se validaron ya en la prevalidacion Bronze.
+            if name in _NUMERIC or name in {'anio','mes'} or name in _LINEAGE:
+                if new.filter(origin.isNotNull() & origin.cast(field.dataType).isNull()).limit(1).count():
+                    raise RuntimeError(f'Conversión con pérdida o NULL en {name}')
+                new = new.withColumn(name, origin.cast(field.dataType))
+            else:
+                raise RuntimeError(f'Tipo historico de {name} incompatible: '
+                                   f'{new.schema[name].dataType.simpleString()} -> '
+                                   f'{field.dataType.simpleString()}')
+    new = new.select(*old.columns)
+    if new.schema != old.schema:
+        # Esquemas Parquet podrían diferir en metadata/nullable: se verifican
+        # estrictamente nombres, orden y tipos, no solo el nombre simple.
+        for a, b in zip(old.schema.fields, new.schema.fields):
+            if a.name != b.name or a.dataType != b.dataType:
+                raise RuntimeError('Desalineacion del esquema Silver: ' + a.name)
+    if dataset == 'bvl/cotizaciones':
+        for name in ('fuente', 'moneda', 'descripcion_derivada', 'fecha_registro_derivada'):
+            if name not in new.columns:
+                raise RuntimeError('Linaje BVL perdido: ' + name)
+        if new.filter((F.col('fuente') != 'BVL') |
+                      F.col('moneda').isNull() |
+                      (~F.col('descripcion_derivada')) |
+                      (~F.col('fecha_registro_derivada'))).limit(1).count():
+            raise RuntimeError('Linaje/moneda BVL no preservados')
+    return old, new
 
 def count_duplicate_keys(df):
     return df.groupBy(*KEYS).count().filter(F.col("count") > 1).limit(1).count()
@@ -282,6 +391,12 @@ def main():
                 lambda c, registry_raw, manifest_raw:
                     verify_f8_recurrent_authorization(
                         gcs_client(), c, registry_raw, manifest_raw, context_raw)))
+        # Claim ya adquirido por Quality: un fallo posterior requiere conciliacion.
+        global _POSTCLAIM_AUDIT
+        _POSTCLAIM_AUDIT = dict(run_id=args.run_id, attempt_id=args.attempt_id,
+                                audit_prefix=args.audit_prefix, stage_uri=stage_root,
+                                current=current, dataset=verified['dataset'],
+                                result_written=False)
         # No reutilizar staging de un intento previo, ni siquiera parcialmente.
         if staging_exists(stage_root):
             raise SystemExit('QUALITY_F8: staging del intento ya existe; requiere conciliacion')
@@ -308,22 +423,8 @@ def main():
                               dataset=verified['dataset'] if gcs_mode else 'smv/cotizaciones')
         else:
             new = spark.read.parquet(args.incoming_parquet)
-        # Silver histórico NO se sobreescribe: sólo se amplía la vista de lectura
-        # para staging, con moneda desconocida (NULL) y flags derivados no imputados.
-        extras = {'moneda': ('string', None),
-                  'descripcion_derivada': ('boolean', False),
-                  'fecha_registro_derivada': ('boolean', False)}
-        for key, (dtype, default) in extras.items():
-            if key in new.columns and key not in old.columns:
-                old = old.withColumn(key, F.lit(default).cast(dtype))
-            if key in old.columns and key not in new.columns:
-                new = new.withColumn(key, F.lit(default).cast(dtype))
-        # Comparación estricta de tipos y columnas, conservando la posición histórica.
-        new = new.select(*old.columns)
-        old_schema = {f.name: f.dataType.simpleString() for f in old.schema.fields}
-        new_schema = {f.name: f.dataType.simpleString() for f in new.schema.fields}
-        if old_schema != new_schema:
-            raise RuntimeError(f"Los esquemas no coinciden. OLD={old_schema} NEW={new_schema}")
+        old, new = align_to_official_silver(old, new,
+            dataset=verified['dataset'] if gcs_mode else 'smv/cotizaciones')
         for name, df in [("Silver actual", old), ("Nuevo lote", new)]:
             validate_keys(df, name)
         if count_duplicate_keys(old):
@@ -369,6 +470,8 @@ def main():
                     gcs_client(), run_id=run, attempt_id=args.attempt_id,
                     audit_prefix=args.audit_prefix, stage_uri=stage_root,
                     report=report)
+                if _POSTCLAIM_AUDIT is not None:
+                    _POSTCLAIM_AUDIT['result_written'] = True
                 print('F8_RESULT|' + json.dumps(receipt, sort_keys=True), flush=True)
         print("\n========== AUDITORIA INCREMENTAL COTIZACIONES ==========")
         for k in ("silver_antes", "filas_lote", "repetidas_lote", "nuevas", "sin_cambio", "corregidas"):
@@ -452,5 +555,29 @@ def main():
         spark.stop()
 
 
+def guarded_main():
+    """Captura fallos tras reclamar un intento; no libera locks ni reintenta."""
+    try:
+        return main()
+    except (Exception, SystemExit) as error:
+        claimed = _POSTCLAIM_AUDIT
+        if claimed and not claimed['result_written']:
+            try:
+                receipt = persist_failure(
+                    gcs_client(), run_id=claimed['run_id'],
+                    attempt_id=claimed['attempt_id'],
+                    audit_prefix=claimed['audit_prefix'],
+                    stage_uri=claimed['stage_uri'], current=claimed['current'],
+                    dataset=claimed['dataset'], error=error)
+                print('F8_FAILURE|' + json.dumps(receipt, sort_keys=True), flush=True)
+            except Exception as audit_error:
+                # El fallo original siempre manda. Quality inspecciona active/claim
+                # por generacion; ninguna limpieza o retry se intenta aqui.
+                print('F8_FAILURE_AUDIT_UNAVAILABLE|'
+                      + type(audit_error).__name__, flush=True)
+            print('F8_QUALITY_RECOVERY_REQUIRED|locks_y_claim_intactos', flush=True)
+        raise
+
+
 if __name__ == "__main__":
-    main()
+    guarded_main()
