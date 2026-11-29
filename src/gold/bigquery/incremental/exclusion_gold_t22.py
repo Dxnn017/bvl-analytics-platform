@@ -65,7 +65,8 @@ def verificar_exclusion(cliente, ref, documento):
 
 
 def _adquirir_exclusion_supervisada(
-    cliente, contexto, autorizacion_sha256
+    cliente, contexto, autorizacion_sha256,
+    *, verificar_autorizacion_operativa
 ):
     plan = preparar_exclusion(contexto)
 
@@ -89,11 +90,60 @@ def _adquirir_exclusion_supervisada(
 
     referencias = {}
 
+    raiz_audit = (
+        "gs://bvl26-control-7f3a9c/audit/gold/"
+        f"run_id={contexto['run_id']}/"
+        f"attempt_id={contexto['attempt_id']}/exclusion"
+    )
+
+    def autorizar():
+        verificar_autorizacion_operativa(
+            contexto, autorizacion_sha256, plan
+        )
+
+    def registrar(etapa):
+        autorizar()
+
+        evidencia = {
+            "schema_version": "BVL-GOLD-EXCLUSION-EVIDENCE-v1",
+            "run_id": contexto["run_id"],
+            "attempt_id": contexto["attempt_id"],
+            "batch_id": contexto["batch_id"],
+            "authorization_sha256": autorizacion_sha256,
+            "stage": etapa,
+            "references": dict(referencias),
+            "active_lock_uri": plan["active_lock_uri"],
+            "persistent_claim_uri": plan["persistent_claim_uri"],
+            "automatic_retry": False,
+            "automatic_release": False,
+            "execution_authorized": False,
+        }
+
+        return _crear_exclusivo(
+            cliente,
+            f"{raiz_audit}/{etapa}.json",
+            evidencia,
+        )
+
+    evidencias = {}
+
     try:
+        autorizar()
+
+        evidencias["intent"] = registrar(
+            "EXCLUSION_INTENT"
+        )
+
+        autorizar()
+
         referencias["lock"] = _crear_exclusivo(
             cliente,
             plan["active_lock_uri"],
             documento,
+        )
+
+        evidencias["lock"] = registrar(
+            "LOCK_VERIFIED"
         )
 
         claim = {
@@ -101,6 +151,8 @@ def _adquirir_exclusion_supervisada(
             "schema_version": "BVL-GOLD-CLAIM-CANDIDATE-v1",
             "lock": referencias["lock"],
         }
+
+        autorizar()
 
         referencias["claim"] = _crear_exclusivo(
             cliente,
@@ -116,10 +168,29 @@ def _adquirir_exclusion_supervisada(
             cliente, referencias["claim"], claim
         )
 
+        evidencias["claim"] = registrar(
+            "CLAIM_VERIFIED"
+        )
+
+        autorizar()
+
     except Exception:
+        recuperacion_persistida = False
+
+        if evidencias:
+            try:
+                evidencias["recovery"] = registrar(
+                    "BLOCK_AND_RECOVER"
+                )
+                recuperacion_persistida = True
+            except Exception:
+                pass
+
         return {
             "status": "BLOCK_AND_RECOVER",
             "references": referencias,
+            "evidence_references": evidencias,
+            "recovery_evidence_persisted": recuperacion_persistida,
             "automatic_retry": False,
             "automatic_release": False,
             "execution_authorized": False,
@@ -128,6 +199,7 @@ def _adquirir_exclusion_supervisada(
     return {
         "status": "EXCLUSION_VERIFIED_CANDIDATE",
         "references": referencias,
+        "evidence_references": evidencias,
         "lock_document": documento,
         "claim_document": claim,
         "automatic_release": False,
