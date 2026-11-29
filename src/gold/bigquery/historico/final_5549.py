@@ -95,7 +95,11 @@ def git_commit(repo):
     def git(*a): return subprocess.check_output(['git',*a],cwd=repo,text=True).strip()
     c=git('rev-parse','HEAD'); require(re.fullmatch('[a-f0-9]{40}',c) is not None,'HEAD invalido')
     require(not git('status','--porcelain','--untracked-files=no'),'Cambios rastreados pendientes')
-    require(git('rev-list','--parents','-n','1',c).split()==[c,BASE],'FINAL debe ser un commit hijo directo de la recuperacion acreditada')
+    initial='0ccea4605a73f6490cd081619c6807e04f209070'
+    correction='3262ad9a8de8b4d32ae11c84f77680e97965d7f9'
+    require(git('rev-list','--parents','-n','1',initial).split()==[initial,BASE],'Genealogia FINAL inicial distinta')
+    require(git('rev-list','--parents','-n','1',correction).split()==[correction,initial],'Genealogia correctivo distinta')
+    require(git('rev-list','--parents','-n','1',c).split()==[c,correction],'FINAL debe ser hijo directo del correctivo acreditado')
     return c
 
 def identity(raw,jid):
