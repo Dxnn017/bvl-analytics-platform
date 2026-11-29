@@ -181,6 +181,12 @@ def main():
         raise SystemExit("ERROR: la ruta staging no puede solaparse con Silver vigente")
     gcs_mode = current.startswith('gs://') or stage_root.startswith('gs://')
     if gcs_mode:
+        # Obligatorio ANTES de cualquier lectura Bronze y ANTES de SparkSession.
+        # No usar SparkFiles.get: aún no existe un SparkContext.
+        from f8_quality_verifier import (load_quality_trust_pre_spark,
+                                         preflight_cloud_dependencies)
+        load_quality_trust_pre_spark()
+        preflight_cloud_dependencies()
         if not args.attempt_id or not __import__('re').fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{7,90}', args.attempt_id):
             raise SystemExit('ERROR: attempt_id F8 requerido')
         expected_audit = (f'gs://bvl26-control-7f3a9c/audit/silver/cotizaciones/'

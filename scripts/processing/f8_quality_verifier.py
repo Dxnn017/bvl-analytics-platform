@@ -30,6 +30,54 @@ SCOPE = {'project','region','dataset','service_account','event_id','run_id','att
 REF = {'uri','generation','sha256'}
 RELEASE = {'commit','manifest_uri','generation','sha256'}
 AUTH_REF = {'uri','generation','sha256','signature_uri','signature_generation','signature_sha256'}
+TRUST_FILENAME = 'f8_quality_trust_candidato.json'
+
+
+def load_quality_trust_pre_spark():
+    """Lee el trust *antes* de crear SparkContext, sin APIs de archivos distribuidos de Spark.
+
+    Con --files de Dataproc, el trust de Quality queda en el directorio de
+    trabajo del driver. En pruebas locales también puede vivir junto al módulo.
+    Rechaza rutas ausentes, enlaces simbólicos y dos copias distintas.
+    La aprobación sigue siendo responsabilidad de Quality, no de esta función.
+    """
+    candidates = [Path.cwd() / TRUST_FILENAME, Path(__file__).resolve().with_name(TRUST_FILENAME)]
+    paths = []
+    for path in candidates:
+        if path not in paths and (path.exists() or path.is_symlink()):
+            need(not path.is_symlink() and path.is_file(), 'QUALITY_F8_TRUST_RUTA_NO_REGULAR')
+            paths.append(path)
+    need(bool(paths), 'QUALITY_F8_TRUST_NO_ACREDITADO')
+    raw = paths[0].read_bytes()
+    need(len(raw) <= 16 * 1024, 'QUALITY_F8_TRUST_EXCESIVO')
+    for path in paths[1:]:
+        need(path.read_bytes() == raw, 'QUALITY_F8_TRUST_COPIAS_DIVERGENTES')
+    trust = strict_document(raw)
+    need(type(trust) is dict, 'QUALITY_F8_TRUST_INVALIDO')
+    need(trust.get('operationally_ratified') is True and
+         trust.get('execution_authorized') is True,
+         'QUALITY_F8_CONTRATO_CANDIDATO_NO_RATIFICADO')
+    need(trust.get('public_key_pem_sha256') == KMS_PEM_SHA256 and
+         trust.get('algorithm') == 'EC_SIGN_P256_SHA256' and
+         trust.get('signature_encoding') == 'DER' and
+         trust.get('signed_content') == 'EXACT_JSON_BYTES',
+         'Quality trust distinto')
+    need(trust.get('project') == 'bvl-analytics-2026' and
+         trust.get('region') == 'southamerica-west1', 'Trust fuera de proyecto')
+    return trust
+
+
+def preflight_cloud_dependencies():
+    """Comprueba dependencias al principio del driver; no instala nada ni hace IO GCP."""
+    try:
+        from google.cloud import kms, storage
+        import cryptography
+    except ImportError as exc:
+        raise QualityF8Error('F8_DEPENDENCIA_CLOUD_AUSENTE: ' + str(exc)) from exc
+    need(hasattr(kms, 'KeyManagementServiceClient') and
+         hasattr(storage, 'Client') and hasattr(cryptography, '__version__'),
+         'F8_DEPENDENCIA_CLOUD_INCOMPATIBLE')
+    return True
 
 
 class QualityF8Error(ValueError):
@@ -211,24 +259,9 @@ def verify_f8_recurrent_authorization(client, context, registry_raw, manifest_ra
     Firma y reserva se comprueban en esta función, antes del snapshot Silver.
     El contenido oficial de current/manifest se valida por el preclaim.
     """
-    # --files de Dataproc distribuye el trust junto al driver, no como --py-files.
-    # Nunca se sustituye por datos de la autorización solicitante.
-    try:
-        from pyspark import SparkFiles
-        trust_file = Path(SparkFiles.get('f8_quality_trust_candidato.json'))
-    except ImportError:
-        trust_file = Path(__file__).with_name('f8_quality_trust_candidato.json')
-    if not trust_file.is_file():
-        trust_file = Path(__file__).with_name('f8_quality_trust_candidato.json')
-    need(trust_file.is_file(), 'QUALITY_F8_TRUST_NO_ACREDITADO')
-    trust = strict_document(trust_file.read_bytes())
-    need(trust.get('operationally_ratified') is True and trust.get('execution_authorized') is True,
-         'QUALITY_F8_CONTRATO_CANDIDATO_NO_RATIFICADO')
-    need(trust.get('public_key_pem_sha256') == KMS_PEM_SHA256 and
-         trust.get('algorithm') == 'EC_SIGN_P256_SHA256' and trust.get('signature_encoding') == 'DER' and
-         trust.get('signed_content') == 'EXACT_JSON_BYTES', 'Quality trust distinto')
-    need(trust.get('project') == 'bvl-analytics-2026' and
-         trust.get('region') == 'southamerica-west1', 'Trust fuera de proyecto')
+    # El trust del driver ya se validó en el preflight del entrypoint.
+    # Repetirlo aquí evita ejecutar este verificador aislado sin el control.
+    load_quality_trust_pre_spark()
     qa = obj(context.get('quality_authorization'), AUTH_REF, 'referencias autorizacion')
     run, attempt = context['run_id'], context['attempt_id']
     base = f'gs://{CONTROL}/authorizations/recurrent/silver/cotizaciones/run_id={run}/attempt_id={attempt}/'

@@ -1,0 +1,16 @@
+# Build por Quality/Infraestructura. NO lanzar desde esta entrega.
+# Runtime Serverless 2.2 monta Spark/JRE al iniciar el batch.
+FROM debian:12-slim
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      python3 python3-venv ca-certificates procps tini \
+ && rm -rf /var/lib/apt/lists/*
+RUN groupadd -g 1099 spark && useradd -u 1099 -g 1099 -m -d /home/spark spark
+COPY tools/requirements-f8-dataproc22.txt /tmp/requirements-f8.txt
+RUN python3 -m venv /opt/f8-venv \
+ && /opt/f8-venv/bin/pip install --no-cache-dir --disable-pip-version-check -r /tmp/requirements-f8.txt \
+ && /opt/f8-venv/bin/python -c 'from google.cloud import storage, kms; import cryptography' \
+ && chmod -R a+rX /opt/f8-venv
+ENV PYSPARK_PYTHON=/opt/f8-venv/bin/python
+ENV PATH="/opt/f8-venv/bin:${PATH}"
+USER spark

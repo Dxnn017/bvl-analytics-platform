@@ -1,0 +1,5 @@
+# Dependencias directas para entorno Python 3.11 de contenedor F8 en Dataproc 2.2
+# Spark/PySpark los proporciona Dataproc; NO instalar pyspark aquí.
+google-cloud-kms==2.24.1
+google-cloud-storage==2.16.0
+cryptography==43.0.3
