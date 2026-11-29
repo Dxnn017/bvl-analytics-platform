@@ -145,6 +145,8 @@ def cargar(entorno: dict | None = None) -> Config:
         workflow_local_autorun=_bool(e.get("LOCAL_WORKFLOW_AUTORUN"), True),
         ml_local=(e.get("BVL_ML_LOCAL") or "").strip() or None,
         control_bucket=e.get("CONTROL_BUCKET") or "bvl26-control-7f3a9c",
-        run_index_template=(e.get("RUN_INDEX_URI_TEMPLATE") or "").strip() or None,
+        # Por defecto, el índice que escribe el promotor candidato (scripts/orquestacion/promotor_landing_bronze.py).
+        run_index_template=(e.get("RUN_INDEX_URI_TEMPLATE") or "").strip()
+        or f"gs://{e.get('CONTROL_BUCKET') or 'bvl26-control-7f3a9c'}/index/landing/preflight_id={{preflight_id}}.json",
         gold_result_template=(e.get("GOLD_RESULT_URI_TEMPLATE") or "").strip() or None,
     )

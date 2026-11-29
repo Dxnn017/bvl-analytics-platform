@@ -202,6 +202,29 @@ describe("web", () => {
     expect(ciclo[3].className).not.toContain("hecho");                 // «Publicado» sigue pendiente
   });
 
+  it("al confirmarse la publicación refresca los indicadores sin intervención", async () => {
+    const pid = "smv-cotizaciones-0123456789abcdef";
+    localStorage.setItem("bvl-runs", JSON.stringify([{ run_id: pid, nombre: "smv.json", creado: "2026-12-01T10:00:00Z" }]));
+    let n = 0;
+    const llamadas = [];
+    globalThis.fetch = vi.fn(async (url, opts) => {
+      const ruta = String(url).replace(/^\/api\//, "");
+      llamadas.push({ ruta, metodo: opts?.method ?? "GET" });
+      if (ruta.startsWith("ingesta/estado/")) {
+        n += 1;
+        return { ok: true, status: 200, json: async () => ({ seguimiento_id: pid, run_id: "smv-cotizaciones-x", nombre_archivo: "smv.json",
+          estado: n === 1 ? "PROCESADO" : "PUBLICADO", fase: n === 1 ? "GOLD_LOCAL_STAGING_READY" : "GOLD_PUBLICADO_BIGQUERY", etapas: [], ml: [] }) };
+      }
+      return { ok: true, status: 200, json: async () => respuesta(ruta) };
+    });
+    render(<App />);
+    fireEvent.click(screen.getByRole("tab", { name: "Seguimiento" }));
+    expect(await screen.findByText("Aún no publicado")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Actualizar estado|Consultando/ }));
+    expect(await screen.findByText("Indicadores actualizados")).toBeTruthy();
+    expect(llamadas.some((l) => l.ruta === "refrescar" && l.metodo === "POST")).toBe(true);
+  });
+
   it("explica el modelo: objetivo, importancia de variables y métricas por clase", async () => {
     const evaluacion = { corte: "2024-12-31", horizonte_dias: 5, umbrales: { medio: 1, alto: 2.5 }, filas_entrenamiento: 46533,
       modelo: { matriz: [[80, 15, 5], [10, 30, 10], [5, 10, 35]] }, baseline: { matriz: [[100, 0, 0], [50, 0, 0], [50, 0, 0]] },

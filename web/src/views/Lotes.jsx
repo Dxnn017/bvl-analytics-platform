@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { CheckCircle2, CircleDashed, Clock3, Loader2, MinusCircle, ShieldAlert, Upload, Workflow, XCircle } from "lucide-react";
 import { enviarArchivo, guardarRun, runsGuardados, useApi } from "../api";
@@ -162,7 +162,7 @@ function Etapas({ etapas }) {
   })}</ol>;
 }
 
-export function Seguimiento({ nav, setNav, ir }) {
+export function Seguimiento({ nav, setNav, ir, onPublicado }) {
   const [rev, cambiar] = useState(0);
   const [manual, setManual] = useState("");
   const runs = runsGuardados();
@@ -172,6 +172,18 @@ export function Seguimiento({ nav, setNav, ir }) {
     if (!data || !["EN_PROCESO", "RECIBIDO", "PROCESADO"].includes(data.estado)) return undefined;
     const t = setInterval(() => { if (!document.hidden) cambiar((n) => n + 1); }, 15000);
     return () => clearInterval(t);
+  }, [data?.estado, runId]);
+  // Al confirmarse la publicación, se vacían las cachés del backend para que Mercado, Analítica y
+  // Predicciones lean el Gold recién publicado sin recargar a mano.
+  const anterior = useRef({});
+  const [actualizado, setActualizado] = useState(false);
+  useEffect(() => {
+    if (!data?.estado) return;
+    const previo = anterior.current[runId];
+    anterior.current[runId] = data.estado;
+    if (data.estado === "PUBLICADO" && previo && previo !== "PUBLICADO") {
+      fetch("/api/refrescar", { method: "POST" }).then(() => { setActualizado(true); onPublicado?.(); }).catch(() => {});
+    }
   }, [data?.estado, runId]);
   const opciones = [...new Set([runId, ...runs.map((r) => r.run_id)].filter(Boolean))];
   const g = data?.gold, s = data?.silver;
@@ -200,6 +212,7 @@ export function Seguimiento({ nav, setNav, ir }) {
           {data.solicitado_utc && <> · recibido {String(data.solicitado_utc).slice(0, 19).replace("T", " ")} UTC</>}
           {data.consultado_utc && <> · consultado {String(data.consultado_utc).slice(11, 19)} UTC</>}</p>
         {data.motivo && <Aviso tipo={data.estado === "RECHAZADO" ? "error" : "info"} titulo={data.estado === "RECHAZADO" ? "Motivo" : "Pendiente"}>{data.motivo}</Aviso>}
+        {actualizado && <Aviso tipo="info" titulo="Indicadores actualizados">Gold confirmó la publicación: Mercado, Analítica y Predicciones ya leen los datos nuevos.</Aviso>}
         {data.estado === "PROCESADO" && <Aviso tipo="warn" titulo="Aún no publicado">Los datos de este lote no se muestran como disponibles en Gold/BigQuery hasta la confirmación oficial de publicación.</Aviso>}
         {data.informe && <Informe informe={data.informe} />}
         {data.workflow && <p className="dim">Workflow: {data.workflow.estado}{data.workflow.paso ? ` · paso ${data.workflow.paso}` : ""}{data.workflow.error ? ` · ${data.workflow.error}` : ""}</p>}

@@ -1,2 +1,2 @@
-82 passed in pytest (backend, analitica, F8, ML local, web-backend)
-vitest: Tests 12 passed (12) (web/src/test/app.test.jsx)
+95 passed in pytest (backend, analitica, F8, orquestacion, ML local, web-backend)
+vitest: Tests 13 passed (13) (web/src/test/app.test.jsx)

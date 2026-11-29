@@ -27,7 +27,7 @@ con la cuenta de servicio `sa-bvl-app`. La app nunca usa credenciales personales
 | `BRONZE_LANDING_PREFIX` | `landing/{fuente}` | contrato de `recibir_lote` |
 | `CONTROL_BUCKET` | `bvl26-control-7f3a9c` | recibos Silver |
 | `INGESTION_WORKFLOW_NAME` | *(vacío o workflow de ingesta controlada)* | recibe `{preflight_id, gcs_uri, generation, sha256, …}` sin run_id |
-| `RUN_INDEX_URI_TEMPLATE` | *(definir con la orquestación)* | p. ej. `gs://bvl26-control-7f3a9c/<ruta>/preflight_id={preflight_id}.json` con `{"run_id","attempt_id"}` |
+| `RUN_INDEX_URI_TEMPLATE` | por defecto `gs://bvl26-control-7f3a9c/index/landing/preflight_id={preflight_id}.json` | índice que escribe el promotor candidato (`docs/orquestacion/AUTOMATIZACION_E2E.md`) |
 | `GOLD_RESULT_URI_TEMPLATE` | *(definir con Piero)* | p. ej. `gs://bvl26-control-7f3a9c/<ruta>/run_id={run_id}/resultado_run.json` |
 | `ENABLE_FINAL_GOLD_WRITE` | `false` | informativo; la app no publica |
 

@@ -267,7 +267,7 @@ export default function App() {
               {vista === "mercado" && <Mercado rev={rev} nav={nav} setNav={setNav} />}
               {vista === "analitica" && <Analitica rev={rev} />}
               {vista === "carga" && <Carga ir={ir} salud={salud} />}
-              {vista === "lotes" && <Seguimiento nav={nav} setNav={setNav} ir={ir} />}
+              {vista === "lotes" && <Seguimiento nav={nav} setNav={setNav} ir={ir} onPublicado={() => setRev((r) => r + 1)} />}
               {vista === "empresas" && <Empresas {...props} ml={ml} />}
               {["alertas","desempeno","modelo"].includes(vista) && <nav className="row subnav" aria-label="Análisis predictivo">
                 <button className="btn" aria-pressed={vista==="alertas"} onClick={()=>ir("alertas")}>{vista==="alertas" && "● "}Alertas por valor</button>

@@ -18,7 +18,9 @@ COPY backend/ backend/
 COPY scripts/__init__.py scripts/__init__.py
 COPY scripts/ingestion/ scripts/ingestion/
 COPY scripts/integration/ scripts/integration/
-COPY scripts/processing/__init__.py scripts/processing/etiqueta.py scripts/processing/
+COPY scripts/processing/__init__.py scripts/processing/etiqueta.py scripts/processing/f8_cotizaciones_workflows_contrato.py scripts/processing/
+# La misma imagen sirve al servicio de orquestación (scripts.orquestacion.servicio:app), con otra cuenta.
+COPY scripts/orquestacion/ scripts/orquestacion/
 COPY config/ config/
 COPY --from=web /web/dist web/dist
 RUN useradd --create-home --uid 10001 app && chown -R app /app

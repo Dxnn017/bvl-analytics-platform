@@ -22,7 +22,7 @@ RUN_KEY = ("run_id", "attempt_id")
 VERS = ("version_gold_mercado", "version_gold_sab", "version_gold_empresa")
 COMPARE = ("hash_features_entrada", *VERS)
 PUBLICADO, PROCESADO = "PUBLICADO", "PROCESADO"
-IDENT = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+IDENT = re.compile(r"^[A-Za-z0-9_-]{1,91}$")   # run_id oficial F8: hasta 91 caracteres
 COUNT_COLS = ("fecha_corte_min", "fecha_corte_max", "registros_evaluados", "registros_insertados",
               "registros_actualizados", "cambios_clase_detectados")
 

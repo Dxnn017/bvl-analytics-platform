@@ -77,7 +77,9 @@ class SeguimientoGCP:
         datos, gen = self._leer(self.cfg.run_index_template.format(preflight_id=preflight_id))
         if not datos or not RUN.match(str(datos.get("run_id", ""))):
             return None
-        return dict(run_id=datos["run_id"], attempt_id=datos.get("attempt_id"), indice_generation=gen)
+        return dict(run_id=datos["run_id"], attempt_id=datos.get("attempt_id"), indice_generation=gen,
+                    status=datos.get("status"), quality_approved=datos.get("quality_approved"),
+                    bronze_uri=datos.get("bronze_uri"), manifest_uri=datos.get("manifest_uri"))
 
     def silver(self, run_id: str, attempt_id: str | None = None) -> dict | None:
         """Último recibo Silver del run (result.json tiene prioridad sobre failure.json del mismo intento)."""
@@ -134,7 +136,7 @@ class SeguimientoGCP:
     # ------------------------------------------------------------- estado consolidado
     def estado(self, seguimiento_id: str, landing_uri: str | None = None) -> dict:
         """Estado de un lote por preflight_id (subida desde la web) o por run_id oficial."""
-        etapas, run, attempt = [], None, None
+        etapas, run, attempt, idx = [], None, None, None
         landing_gen = self._existe(landing_uri) if landing_uri else None
         if PREFLIGHT.match(seguimiento_id):
             if landing_uri:
@@ -143,6 +145,12 @@ class SeguimientoGCP:
             idx = self.run_desde_preflight(seguimiento_id)
             if idx:
                 run, attempt = idx["run_id"], idx.get("attempt_id")
+                if idx.get("status") and idx["status"] != "BRONZE_COMPLETADO":
+                    etapas.append(dict(etapa="BRONZE", estado="OK", detalle=f"run_id {run} · {idx.get('bronze_uri') or ''}"))
+                    etapas.append(dict(etapa="QUALITY_BRONZE", estado="PENDIENTE",
+                                       detalle="El lote está en Bronze; espera la aprobación de Quality (política recurrente)."))
+                    return dict(estado=EN_PROCESO, fase=idx["status"], run_id=run, etapas=etapas, silver=None, gold=None,
+                                motivo=None)
         elif RUN.match(seguimiento_id):
             run = seguimiento_id
         else:

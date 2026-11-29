@@ -1,0 +1,247 @@
+# bvl-ingesta-e2e — Orquestación CANDIDATA de punta a punta (NO desplegada; a ratificar por el equipo).
+#
+# Disparo: Eventarc (google.cloud.storage.object.v1.finalized en bvl26-bronze-7f3a9c) o el backend con
+#   {gcs_uri, generation}. Solo procesa objetos landing/(smv|bvl)/cotizaciones/*.json.
+# Cuenta: sa-bvl-orchestrator. Nunca la App. No firma ni autoriza: espera las referencias de Quality.
+#
+# Etapas:
+#   1. Promover landing → Bronze (servicio de orquestación, promotor_landing_bronze).
+#   2. Si el Bronze no está aprobado por la política recurrente de Quality → termina PENDIENTE_QUALITY_BRONZE.
+#   3. Solicitar autorización recurrente a Quality para (run_id, attempt_id) y esperar sus referencias firmadas.
+#   4. Ejecutar bvl-incremental-f8 (Silver staging) con los job_args de plan() (pipeline-daniela).
+#   5. Leer el recibo oficial Silver (result.json / failure.json).
+#   6. Esperar la publicación Silver de Quality (SILVER_PUBLICADO_URI_TEMPLATE) y ejecutar Gold incremental
+#      (GOLD_WORKFLOW, de analytics-piero) con el mismo run_id.
+#   7. Job ML Spark (Dataproc Serverless, sa-bvl-ml) con las versiones Gold OFICIALES leídas de las
+#      etiquetas version_gold de BigQuery; publicación final según ENABLE_FINAL_GOLD_WRITE del workflow.
+#
+# Variables del workflow (gcloud workflows deploy --set-env-vars ...):
+#   ORQUESTADOR_URL, MAX_ESPERA_QUALITY (minutos, def. 120), SILVER_PUBLICADO_URI_TEMPLATE (gs://…{run_id}…),
+#   GOLD_WORKFLOW (nombre corto), ML_MAIN_URI, ML_PY_FILES, ML_MODEL_URI, ML_MODEL_VERSION, ENABLE_FINAL_GOLD_WRITE
+main:
+  params: [entrada]
+  steps:
+    - init:
+        assign:
+          - proyecto: ${sys.get_env("GOOGLE_CLOUD_PROJECT_ID")}
+          - region: "southamerica-west1"
+          - orq: ${sys.get_env("ORQUESTADOR_URL")}
+          - bronze: "bvl26-bronze-7f3a9c"
+          - max_espera: ${int(default(sys.get_env("MAX_ESPERA_QUALITY"), "120"))}
+    - normalizar_entrada:
+        switch:
+          - condition: ${"data" in entrada}
+            assign:
+              - bucket: ${entrada.data.bucket}
+              - objeto: ${entrada.data.name}
+              - generacion: ${string(entrada.data.generation)}
+          - condition: true
+            assign:
+              - bucket: ${text.split(text.replace_all(entrada.gcs_uri, "gs://", ""), "/")[0]}
+              - objeto: ${text.replace_all(entrada.gcs_uri, "gs://" + bucket + "/", "")}
+              - generacion: ${string(entrada.generation)}
+    - filtrar_landing:
+        switch:
+          - condition: ${bucket != bronze or not text.match_regex(objeto, "^landing/(smv|bvl)/cotizaciones/.+\\.json$")}
+            return: {estado: "IGNORADO", motivo: "El objeto no es un lote del landing de cotizaciones"}
+    - promover_bronze:
+        try:
+          call: http.post
+          args:
+            url: ${orq + "/promover"}
+            auth: {type: OIDC}
+            body: {landing_uri: '${"gs://" + bucket + "/" + objeto}', landing_generation: '${generacion}'}
+          result: promo
+        except:
+          as: e
+          steps:
+            - rechazo_promocion:
+                return: {estado: "RECHAZADO", fase: "PROMOCION_BRONZE", motivo: '${default(map.get(e, "body"), e)}'}
+    - verificar_bronze:
+        switch:
+          - condition: ${promo.body.quality_approved != true}
+            return: {estado: "PENDIENTE_QUALITY_BRONZE", run_id: '${promo.body.run_id}', detalle: '${default(map.get(promo.body, "control_quality"), "")}'}
+    - asignar_intento:
+        assign:
+          - run_id: ${promo.body.run_id}
+          - ts: ${time.format(sys.now())}
+          - attempt_id: ${"silver-bvl-" + text.replace_all(text.replace_all(text.substring(ts, 0, 19), "-", ""), ":", "") + "Z"}
+          - espera: 0
+    - solicitar_autorizacion:
+        call: http.post
+        args:
+          url: ${orq + "/solicitar-autorizacion"}
+          auth: {type: OIDC}
+          body: {run_id: '${run_id}', attempt_id: '${attempt_id}'}
+    - preparar_f8:
+        call: http.post
+        args:
+          url: ${orq + "/preparar-f8"}
+          auth: {type: OIDC}
+          body: {run_id: '${run_id}', attempt_id: '${attempt_id}'}
+        result: prep
+    - esperar_quality:
+        switch:
+          - condition: ${prep.body.estado == "LISTO"}
+            next: silver_f8
+          - condition: ${prep.body.estado == "PENDIENTE_QUALITY_SILVER" and espera < max_espera}
+            next: dormir_quality
+        next: fin_pendiente_quality
+    - dormir_quality:
+        call: sys.sleep
+        args: {seconds: 60}
+    - contar_espera:
+        assign:
+          - espera: ${espera + 1}
+        next: preparar_f8
+    - fin_pendiente_quality:
+        return: {estado: '${prep.body.estado}', run_id: '${run_id}', attempt_id: '${attempt_id}', faltan: '${default(map.get(prep.body, "faltan"), [])}'}
+    - silver_f8:
+        call: googleapis.workflowexecutions.v1.projects.locations.workflows.executions.run
+        args:
+          workflow_id: bvl-incremental-f8
+          location: ${region}
+          project_id: ${proyecto}
+          argument: ${prep.body.argumento_f8}
+        result: silver
+    - recibo_silver:
+        call: http.get
+        args:
+          url: ${orq + "/resultado-silver"}
+          auth: {type: OIDC}
+          query: {run_id: '${run_id}', attempt_id: '${attempt_id}'}
+        result: recibo
+    - evaluar_silver:
+        switch:
+          - condition: ${recibo.body.estado == "SIN_CAMBIOS"}
+            return: {estado: "SIN_CAMBIOS", run_id: '${run_id}', attempt_id: '${attempt_id}'}
+          - condition: ${recibo.body.estado != "STAGING_VALIDADO_NO_PUBLICADO"}
+            return: {estado: "RECHAZADO", fase: '${"SILVER_" + recibo.body.estado}', run_id: '${run_id}', attempt_id: '${attempt_id}', workflow_silver: '${silver}'}
+    - verificar_config_gold:
+        switch:
+          - condition: ${default(sys.get_env("SILVER_PUBLICADO_URI_TEMPLATE"), "") == "" or default(sys.get_env("GOLD_WORKFLOW"), "") == ""}
+            return: {estado: "PROCESADO", fase: "SILVER_STAGING_PENDIENTE_PUBLICACION", run_id: '${run_id}', attempt_id: '${attempt_id}', conteos: '${recibo.body.conteos}'}
+    - preparar_espera_silver:
+        assign:
+          - uri_pub: ${text.replace_all(sys.get_env("SILVER_PUBLICADO_URI_TEMPLATE"), "{run_id}", run_id)}
+          - pub_bucket: ${text.split(text.replace_all(uri_pub, "gs://", ""), "/")[0]}
+          - pub_objeto: ${text.replace_all(uri_pub, "gs://" + pub_bucket + "/", "")}
+          - espera: 0
+    - esperar_publicacion_silver:
+        try:
+          call: googleapis.storage.v1.objects.get
+          args: {bucket: '${pub_bucket}', object: '${text.url_encode(pub_objeto)}'}
+          result: publicado
+        except:
+          as: e
+          steps:
+            - reintentar_publicacion:
+                switch:
+                  - condition: ${espera < max_espera}
+                    steps:
+                      - dormir_pub:
+                          call: sys.sleep
+                          args: {seconds: 60}
+                      - contar_pub:
+                          assign:
+                            - espera: ${espera + 1}
+                          next: esperar_publicacion_silver
+            - fin_sin_publicacion:
+                return: {estado: "PROCESADO", fase: "SILVER_PENDIENTE_PUBLICACION_QUALITY", run_id: '${run_id}', attempt_id: '${attempt_id}'}
+    - gold_incremental:
+        call: googleapis.workflowexecutions.v1.projects.locations.workflows.executions.run
+        args:
+          workflow_id: ${sys.get_env("GOLD_WORKFLOW")}
+          location: ${region}
+          project_id: ${proyecto}
+          argument: {run_id: '${run_id}', attempt_id: '${attempt_id}', silver_recibo: '${recibo.body.recibo}'}
+        result: gold
+    - modelo_ml:
+        call: ml_riesgo
+        args: {proyecto: '${proyecto}', region: '${region}', run_id: '${run_id}', attempt_id: '${attempt_id}'}
+        result: ml
+    - fin:
+        return:
+          estado: ${if(ml.estado == "SUCCEEDED", "PROCESADO_ML", "PROCESADO")}
+          run_id: ${run_id}
+          attempt_id: ${attempt_id}
+          gold: ${gold}
+          ml: ${ml}
+
+# Job ML en Dataproc Serverless 2.2 con las versiones Gold oficiales (etiquetas version_gold).
+ml_riesgo:
+  params: [proyecto, region, run_id, attempt_id]
+  steps:
+    - versiones_gold:
+        parallel:
+          shared: [v_mercado, v_sab, v_empresa]
+          branches:
+            - mercado:
+                steps:
+                  - t1:
+                      call: googleapis.bigquery.v2.tables.get
+                      args: {projectId: '${proyecto}', datasetId: gold_analytics, tableId: mercado_valor_diario}
+                      result: tm
+                  - a1:
+                      assign: [{v_mercado: '${tm.labels.version_gold}'}]
+            - sab:
+                steps:
+                  - t2:
+                      call: googleapis.bigquery.v2.tables.get
+                      args: {projectId: '${proyecto}', datasetId: gold_analytics, tableId: actividad_sab_diaria}
+                      result: ts2
+                  - a2:
+                      assign: [{v_sab: '${ts2.labels.version_gold}'}]
+            - empresa:
+                steps:
+                  - t3:
+                      call: googleapis.bigquery.v2.tables.get
+                      args: {projectId: '${proyecto}', datasetId: gold_analytics, tableId: empresa_trimestre}
+                      result: te
+                  - a3:
+                      assign: [{v_empresa: '${te.labels.version_gold}'}]
+    - identificadores:
+        assign:
+          - rid: ${text.to_lower(text.replace_all(run_id, "_", "-"))}
+          - rid_corto: ${if(len(rid) > 50, text.substring(rid, len(rid) - 50, len(rid)), rid)}
+          - att: ${text.to_lower(text.replace_all(attempt_id, "_", "-"))}
+          - att_corto: ${if(len(att) > 8, text.substring(att, len(att) - 8, len(att)), att)}
+          - batch_id: ${"ml-" + rid_corto + "-" + att_corto}
+          - polls: 0
+    - lanzar:
+        call: http.post
+        args:
+          url: ${"https://dataproc.googleapis.com/v1/projects/" + proyecto + "/locations/" + region + "/batches"}
+          auth: {type: OAuth2}
+          query: {batchId: '${batch_id}'}
+          body:
+            runtimeConfig: {version: "2.2"}
+            environmentConfig:
+              executionConfig: {serviceAccount: "sa-bvl-ml@bvl-analytics-2026.iam.gserviceaccount.com"}
+            pysparkBatch:
+              mainPythonFileUri: ${sys.get_env("ML_MAIN_URI")}
+              pythonFileUris: ['${sys.get_env("ML_PY_FILES")}']
+              args: ["--env", "gcp", "--load-model", "--model", '${sys.get_env("ML_MODEL_URI")}',
+                     "--version", '${sys.get_env("ML_MODEL_VERSION")}',
+                     "--gold", '${v_mercado}', '${v_sab}', '${v_empresa}',
+                     "--run-id", '${run_id}', "--attempt-id", '${attempt_id}',
+                     "--enable-final-gold-write", '${default(sys.get_env("ENABLE_FINAL_GOLD_WRITE"), "false")}']
+    - consultar:
+        call: http.get
+        args:
+          url: ${"https://dataproc.googleapis.com/v1/projects/" + proyecto + "/locations/" + region + "/batches/" + batch_id}
+          auth: {type: OAuth2}
+        result: b
+    - terminado:
+        switch:
+          - condition: ${b.body.state in ["SUCCEEDED", "FAILED", "CANCELLED"]}
+            return: {estado: '${b.body.state}', batch: '${b.body.name}', versiones_gold: {mercado: '${v_mercado}', sab: '${v_sab}', empresa: '${v_empresa}'}}
+          - condition: ${polls >= 120}
+            return: {estado: "SIN_CONFIRMAR", batch: '${b.body.name}'}
+    - dormir:
+        call: sys.sleep
+        args: {seconds: 30}
+    - contar:
+        assign:
+          - polls: ${polls + 1}
+        next: consultar
