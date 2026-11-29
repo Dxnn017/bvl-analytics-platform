@@ -35,9 +35,7 @@ def _ejecutar_secuencia_supervisada(
     consultas,
     autorizar_carga,
     autorizar_consulta,
-    validar_precheck,
-    validar_merge,
-    validar_reconciliacion,
+    maximum_bytes_billed,
 ):
     if set(consultas) != {
         "precheck", "merge", "reconcile"
@@ -71,12 +69,6 @@ def _ejecutar_secuencia_supervisada(
         raise RuntimeError("Carga incompatible")
 
     evidencias = {"load": carga}
-
-    validadores = {
-        "precheck": validar_precheck,
-        "merge": validar_merge,
-        "reconcile": validar_reconciliacion,
-    }
 
     for etapa in ("precheck", "merge", "reconcile"):
         sql, config = consultas[etapa]
@@ -130,6 +122,26 @@ def _ejecutar_secuencia_supervisada(
             )
 
         evidencias[etapa] = evidencia
+
+    from verificacion_operativa_t22 import (
+        verificar_commit_supervisado,
+    )
+
+    commit = verificar_commit_supervisado(
+        storage_cliente,
+        bigquery_cliente,
+        parametros,
+        autorizar_consulta,
+        maximum_bytes_billed,
+    )
+
+    if commit["status"] != "COMMIT_EVIDENCE_VALIDATED":
+        return _detener(
+            "verify_commit",
+            commit["status"],
+        )
+
+    evidencias["commit"] = commit
 
     return {
         "status": "SEQUENCE_VALIDATED_CANDIDATE",
