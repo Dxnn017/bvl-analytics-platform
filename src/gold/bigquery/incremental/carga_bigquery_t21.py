@@ -98,3 +98,70 @@ def presentar_o_recuperar_carga(
     raise PermissionError(
         "LOAD_PENDING_OPERATIONAL_AUTHORIZATION"
     )
+
+
+def preparar_carga_directa(parametros, referencia):
+    import hashlib
+    import re
+
+    from intencion_bigquery_gcs import canonico
+
+    config, raw = preparar_carga(
+        parametros, referencia
+    )
+
+    for campo in ("run_id", "attempt_id", "batch_id"):
+        if not re.fullmatch(
+            r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}",
+            parametros[campo],
+        ):
+            raise ValueError("Identificador incompatible")
+
+    esperado = (
+        "gs://bvl26-gold-7f3a9c/"
+        "staging/incremental_fase8/"
+        f"run_id={parametros['run_id']}/"
+        f"attempt_id={parametros['attempt_id']}/"
+        f"batch_id={parametros['batch_id']}/"
+        "mercado_valor_diario.parquet"
+    )
+
+    if referencia["uri"] != esperado:
+        raise ValueError("Origen fuera del alcance")
+
+    if set(referencia) != {
+        "uri", "generation", "sha256", "size_bytes"
+    }:
+        raise ValueError("Referencia fisica incompatible")
+
+    if not re.fullmatch(
+        r"[1-9][0-9]*", referencia["generation"]
+    ):
+        raise ValueError("Generation incompatible")
+
+    if not re.fullmatch(
+        r"[a-f0-9]{64}", referencia["sha256"]
+    ):
+        raise ValueError("SHA incompatible")
+
+    if (
+        type(referencia["size_bytes"]) is not int
+        or referencia["size_bytes"] <= 0
+    ):
+        raise ValueError("Tamano incompatible")
+
+    raw["load"].pop("sourceUris")
+
+    huella = hashlib.sha256(
+        canonico(referencia)
+    ).hexdigest()
+
+    labels = {
+        "input_sha_a": huella[:32],
+        "input_sha_b": huella[32:],
+    }
+
+    config.labels = labels
+    raw["labels"] = labels
+
+    return config, raw
