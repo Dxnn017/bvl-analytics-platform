@@ -457,7 +457,7 @@ ASSERT (
 
     ASSERT (
       SELECT COUNT(*) = 83130
-        AND COUNTIF(fuente = 'SMV') = 83130
+        AND COUNTIF(fuente IS NULL) = 83130
       FROM `bvl-analytics-2026.gold_analytics.mercado_valor_diario`
     ) AS 'Base historica T22 incompatible';
 
@@ -559,7 +559,7 @@ ASSERT (
 
     ASSERT (
       SELECT COUNT(*) = 83186
-        AND COUNTIF(fuente = 'SMV') = 83130
+        AND COUNTIF(fuente IS NULL) = 83130
         AND COUNTIF(fuente = 'BVL') = 56
       FROM `bvl-analytics-2026.gold_analytics.mercado_valor_diario`
     ) AS 'Conteo final T22 incompatible';

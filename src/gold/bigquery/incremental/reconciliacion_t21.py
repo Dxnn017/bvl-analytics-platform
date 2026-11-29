@@ -74,8 +74,8 @@ SELECT
     (
         SELECT COUNT(*)
         FROM `{GOLD}`
-        WHERE fuente = 'SMV'
-    ) AS smv_rows,
+        WHERE fuente IS NULL
+    ) AS historical_null_source_rows,
     (
         SELECT COUNT(*)
         FROM delta d
@@ -116,7 +116,7 @@ PREVIO = {
 POSTERIOR = {
     "rows_after": 83186,
     "bvl_rows": 56,
-    "smv_rows": 83130,
+    "historical_null_source_rows": 83130,
     "matching_delta_rows": 56,
     "duplicate_keys": 0,
     "invalid_keys": 0,
