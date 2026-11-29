@@ -232,6 +232,7 @@ def preparar_fuentes(
         "records_count": filas_totales,
         "source_bytes_count": bytes_totales,
         "sources": resultados,
+        "silver_sources": fuentes,
         "silver_sources_sha256":
             huella_documento(fuentes),
         "dependencies_sha256": dependencias,
