@@ -45,11 +45,11 @@ function SinML({ estado, ir }) {
 function AvisoMLLocal({ m }) {
   const md = m.metricas?.modelo;
   return (
-    <Aviso tipo="warn" titulo="Predicciones locales · aún no publicadas">
-      <span data-testid="aviso-ml-local">Modelo <b>{m.modelo_version}</b> (run_id {m.run_id}) entrenado con Spark MLlib en local sobre Gold real
+    <Aviso tipo="info" titulo="Predicciones de evaluación del modelo · publicación oficial pendiente de certificación">
+      <span data-testid="aviso-ml-local">Modelo <b>{m.modelo_version}</b> (run_id {m.run_id}) Random Forest entrenado con Spark MLlib sobre Gold real
         {" "}<b>{m.version_gold}</b> hasta el {ffecha(m.split)} y evaluado después de esa fecha
         {md && <>: precisión ALTO {Math.round(md.precision_alto * 100)} %, recall {Math.round(md.recall_alto * 100)} %, F1 {md.f1_alto.toFixed(2).replace(".", ",")} (baseline 0)</>}.
-        {" "}La versión oficial la publicará el workflow (Dataproc Serverless + Quality) en BigQuery.
+        {" "}La publicación oficial en BigQuery (Dataproc Serverless + autorización de Quality) está pendiente de certificación.
         {m.features_excluidas?.length > 0 && <> Variables sin datos excluidas: {m.features_excluidas.join(", ")}.</>}</span>
     </Aviso>
   );
@@ -202,7 +202,7 @@ export default function App() {
             ? <span className="chip synth" data-testid="chip-sintetico" title="Nemónicos SIM*: no son cotizaciones reales"><span className="dot" />DATOS SINTÉTICOS</span>
             : bigquery && <span className="chip live" data-testid="chip-bigquery" title={salud?.dataset_gold}><span className="dot" />BIGQUERY</span>}
           {estado && !ml && <span className="chip" data-testid="chip-sin-ml" title={estado.mensaje_ml}>ML PENDIENTE</span>}
-          {estado?.backend === "ml_local" && <span className="chip synth" data-testid="chip-ml-local" title={estado.detalle}><span className="dot" />ML LOCAL · NO PUBLICADO</span>}
+          {estado?.backend === "ml_local" && <span className="chip synth" data-testid="chip-ml-local" title={estado.detalle}><span className="dot" />MODELO RF · EVALUACIÓN</span>}
           <button className="icon-btn" onClick={() => setCajon("glosario")}><BookOpen size={15} /> Glosario</button>
           <button className="icon-btn" onClick={() => setCajon("fuente")}><Settings2 size={15} /> Configuración</button>
           <button className="icon-btn" onClick={() => setTema((t) => (t === "oscuro" ? "claro" : "oscuro"))} aria-label={`Cambiar a tema ${tema === "oscuro" ? "claro" : "oscuro"}`} data-testid="tema">
