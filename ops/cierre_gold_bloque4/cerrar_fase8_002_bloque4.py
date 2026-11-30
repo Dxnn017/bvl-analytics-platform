@@ -421,6 +421,30 @@ def jobterminal(jid):
     need(x.get('completionTime') and int(x.get('succeededCount',0))==1 and int(x.get('failedCount',0))==0 and int(x.get('runningCount',0))==0,'Job no exitoso: '+jid)
     return x
 
+def diferencias(a,b,ruta='$',out=None,limite=500):
+    out=[] if out is None else out
+    if len(out)>=limite:return out
+    if isinstance(a,dict) and isinstance(b,dict):
+        for k in sorted(set(a)|set(b),key=str):
+            if k not in a:out.append((ruta+'.'+str(k),'<ausente>',b[k]))
+            elif k not in b:out.append((ruta+'.'+str(k),a[k],'<ausente>'))
+            else:diferencias(a[k],b[k],ruta+'.'+str(k),out,limite)
+    elif isinstance(a,(list,tuple)) and isinstance(b,(list,tuple)):
+        if len(a)!=len(b):out.append((ruta+'.length',len(a),len(b)))
+        for i,(x,y) in enumerate(zip(a,b)):diferencias(x,y,ruta+'['+str(i)+']',out,limite)
+    elif a!=b or type(a)!=type(b):out.append((ruta,a,b))
+    return out
+
+def exigir_igual(ok,historico,observado,mensaje,nombre):
+    """Misma comparacion que antes (ok); si falla deja el detalle por ruta JSON y detiene igual."""
+    if ok:return
+    difs=diferencias(json.loads(json.dumps(historico,default=str)),json.loads(json.dumps(observado,default=str)))
+    d=(_SIM_DIR if SIM else ROOT/'diagnostico_bloque4');d.mkdir(parents=True,exist_ok=True)
+    f=d/(nombre+'_diferencias.json');f.write_bytes(enc([{'ruta':r,'historico':h,'observado':o} for r,h,o in difs]))
+    for r,h,o in difs[:60]:log('DIFERENCIA',nombre,r,'| historico:',json.dumps(h,default=str)[:400],'| observado:',json.dumps(o,default=str)[:400])
+    log('DIFERENCIAS_TOTALES',nombre,len(difs),'| detalle:',f)
+    need(False,mensaje)
+
 def construir_boot_002():
     ADAPTER=ADAPTER_002
     BOOT=BOOT_ORIGINAL.replace('doc = validar_firma(raw, sig, pem)\n','doc = validar_firma(raw, sig, pem)\n'+"exigir(doc['bootstrap_sha256']==sha(sys.orig_argv[sys.orig_argv.index('-c')+1].encode()), 'Bootstrap no autorizado')\n"+"ADAPTER = "+repr(ADAPTER)+"\nexigir(doc['adapter_source_sha256']==sha(ADAPTER.encode()), 'Suplemento no autorizado')\n",1)
@@ -596,7 +620,7 @@ def main():
         need(sha(BOOT_002.encode())=='ad1274de72707e4bca7b93525f90ef99cfb182b6b4669be6f5e92d2fd9a7f760' and sha(BOOT.encode())=='a3130919ac2ac3f1cf6d5f28e9e1d36c6ebf6c00e7b6d0546b55bf3025405f57','Bootstrap 002/v2 distinto')
         compile(BOOT,'bootstrap_cierre','exec');need(len(BOOT.encode())<32000,'Bootstrap demasiado largo')
         # Pre-validate complete configuration and SQL locally before consent.
-        quality={'schema_version':'BVL-T22-GOLD-BIGQUERY-QUALITY-v1',**CTX,'execution_scope_sha256':p['execution_scope_sha256'],'transfer_sha256':p['mercado_transfer_sha256'],'quality_approved':True,'records_count':56,'staging_manifest':e['manifest'],'inventory':INV,'supplement_sha256':sha(ADAPTER.encode()),'bootstrap_sha256':sha(BOOT.encode()),'source_hashes':SOURCE_HASHES}
+        quality={'schema_version':'BVL-T22-GOLD-BIGQUERY-QUALITY-v1',**CTX,'execution_scope_sha256':p['execution_scope_sha256'],'transfer_sha256':p['mercado_transfer_sha256'],'quality_approved':True,'records_count':56,'staging_manifest':e['manifest'],'inventory':INV,'supplement_sha256':sha(ADAPTER_002.encode()),'bootstrap_sha256':sha(BOOT_002.encode()),'source_hashes':SOURCE_HASHES}
         datos={'parametros':p,'referencia':delta,'evento':{'project_id':P,'region':R,'run_id':run,'attempt_id':att,'silver_recibo':plan['registry']},'exclusion':exclusion,'maximum_bytes_billed':2*1024**3,'gold_approval_sha256':sha(enc(quality))}
         context,queries,configs=operative.preparar(datos,GOLD)
         # Verify permissions custom roles before any new grant.
@@ -605,11 +629,14 @@ def main():
             expected={'bvlBqFinalWriter':{'bigquery.tables.updateData'},'bvlBqStagingWriter':{'bigquery.tables.create','bigquery.tables.update','bigquery.tables.updateData'},'bvlBqJobSubmitter':{'bigquery.jobs.create'},'bvlBqLockReleaser':{'storage.objects.delete'}}[ro]
             need(set(x['includedPermissions'])==expected,'Permisos del rol cambiados: '+ro)
         log('PREFLIGHT_OK | 83186 mercado | 110255 total | 101 Parquet | bytes reales:',INV['bytes_total'])
-        log('Suplemento firmado:',sha(ADAPTER.encode()),'| No modifica SQL, conteos, identidades ni la imagen existente.')
+        log('Suplemento historico 002:',sha(ADAPTER_002.encode()),'| suplemento v2 etapas nuevas:',sha(ADAPTER.encode()),'| No modifica SQL, conteos, identidades ni la imagen existente.')
         need(resume,'Este recuperador exige el checkpoint 002 existente')
-        need(json.loads((OUT/'scope.json').read_text())==scope and json.loads((OUT/'inventory.json').read_text())==INV,'Candidato o alcance previo diferente')
+        _hs=json.loads((OUT/'scope.json').read_text());_hi=json.loads((OUT/'inventory.json').read_text())
+        exigir_igual(_hs==scope,_hs,scope,'Candidato o alcance previo diferente','scope')
+        exigir_igual(_hi==INV,_hi,INV,'Candidato o alcance previo diferente','inventory')
         need((OUT/'adapter.py').read_bytes()==ADAPTER_002.encode() and (OUT/'bootstrap.py').read_bytes()==BOOT_002.encode() and (OUT/'gold_workflow.yaml').read_bytes()==WORKFLOW.encode(),'Codigo previo diferente')
-        need(enc(json.loads((OUT/'preflight.json').read_text()))==enc({'params':p,'context':context,'configs':configs}),'Configuracion BigQuery previa diferente')
+        _h=json.loads((OUT/'preflight.json').read_text());_a={'params':p,'context':context,'configs':configs}
+        exigir_igual(enc(_h)==enc(_a),_h,_a,'Configuracion BigQuery previa diferente','preflight')
         NUEVO=os.environ.get('BVL_F8_RENOVAR_HASTA','').strip()
         need(re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z',NUEVO) is not None,'Defina BVL_F8_RENOVAR_HASTA (UTC, YYYY-MM-DDTHH:MM:SSZ)')
         ahora=datetime.now(timezone.utc);nuevo_dt=datetime.fromisoformat(NUEVO.replace('Z','+00:00'))
@@ -661,7 +688,7 @@ def main():
             r,raw=obj(AUTH+name+'.json');sr,sig=obj(AUTH+name+'.sig')
             need(raw==(OUT/(name+'.json')).read_bytes() and sig==(OUT/(name+'.sig')).read_bytes(),'Firma o documento local distinto '+name)
             KEY.verify(sig,raw,ec.ECDSA(hashes.SHA256()));return r,sr,json.loads(raw)
-        qr,qs,q=prior_signed('gold_quality');need(q==quality,'Quality distinta')
+        qr,qs,q=prior_signed('gold_quality');exigir_igual(q==quality,q,quality,'Quality distinta','gold_quality')
         dr,raw=obj(AUTH+'bigquery_datos.json');need(raw==enc(datos),'Datos BigQuery distintos')
         ar,asig,bqa=prior_signed('bigquery_authorization')
         expected_bqa={'schema_version':'BVL-T21-BIGQUERY-AUTHORIZATION-v1','project':P,'region':R,'service_account':BQSA,**context,'authorization_id':att+'-bigquery','bigquery_authorized':True,'gold_quality_approved':True,'delete_authorized':False,'truncate_authorized':False,'automatic_retries':0,'affected_products':['mercado_valor_diario']}

@@ -29,4 +29,7 @@ tests/test_cierre_bloque4.py::test_analizador_detecta_el_error_de_9a993ce PASSED
 tests/test_cierre_bloque4.py::test_main_no_asigna_adapter PASSED
 tests/test_cierre_bloque4.py::test_modulo_carga_y_construye_ambos_bootstraps PASSED
 tests/test_cierre_bloque4.py::test_simulacion_bloquea_toda_escritura PASSED
-============================= 31 passed in 1.30s ==============================
+tests/test_cierre_bloque4.py::test_quality_firmada_usa_suplemento_y_bootstrap_002 PASSED
+tests/test_cierre_bloque4.py::test_comparaciones_historicas_con_diagnostico_sin_relajar PASSED
+tests/test_cierre_bloque4.py::test_diagnostico_rutas_json PASSED
+============================= 34 passed in 1.33s ==============================

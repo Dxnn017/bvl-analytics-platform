@@ -1,0 +1,8 @@
+Causa de "Configuracion BigQuery previa diferente" (commit 995e4bd), verificada contra GCS el 30/11/2026:
+- gold_quality.json firmado: supplement_sha256 = d19e9beb...987e (adapter 002), bootstrap_sha256 = ad1274de...f760 (bootstrap 002).
+- bigquery_datos.json: gold_approval_sha256 == sha256(gold_quality.json firmado).
+- 995e4bd reconstruia quality con ADAPTER/BOOT v2 -> gold_approval_sha256 distinto -> datos, context
+  (gold_approval_sha256, operational_payload_sha256) y configs distintos del preflight historico.
+Correccion: quality usa ADAPTER_002/BOOT_002 (igual al documento firmado). Las etapas nuevas siguen con v2.
+Diagnostico: exigir_igual() conserva cada comparacion y, si falla, registra ruta JSON / historico / observado
+en diagnostico_bloque4/<nombre>_diferencias.json (preflight, scope, inventory, gold_quality).

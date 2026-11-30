@@ -1,5 +1,5 @@
 --- C:\Users\LENOVO~1\AppData\Local\Temp/claude/2086e94a84e18557/d5798d6a-3986-4b63-99bf-d9def8bc67fe/scratchpad/scripts_liz/cerrar_fase8_002_recuperacion.py	2026-11-29 18:00:18.000000000 -0500
-+++ ops/cierre_gold_bloque4/cerrar_fase8_002_bloque4.py	2026-11-29 21:10:29.031889300 -0500
++++ ops/cierre_gold_bloque4/cerrar_fase8_002_bloque4.py	2026-11-29 21:24:37.990695900 -0500
 @@ -288,6 +288,8 @@
  SOURCES = {'src/auditoria/silver/auditoria_claves_silver.py': '54f989710048d9f8006ef96b21ea049f4356ff9cf0a4cc4d64041fa965713def', 'src/auditoria/silver/auditoria_cobertura_temporal.py': 'd23f0a26550d301ef0555ec273d91a938aa9213b23c5b79ad819375c35b9505d', 'src/
  CONTRACT_SHA = '3e984da7684e08e3d2c825933cb4d7e02e8f6a1dbadcf367c5749093c380d340'
@@ -17,10 +17,34 @@
      files=list(OUT.iterdir())
      need(all(f.is_file() and not f.is_symlink() and (f.name in allowed or re.fullmatch(r'iam_(intent|applied)_[A-Za-z0-9]+\.json',f.name) or re.fullmatch(r'error_\d{8}T\d{6}\.txt',f.name)) for f in files),'Evidencia posterior inesperada: no reenviar')
      need(all((OUT/n).is_file() for n in allowed),'Evidencia de creacion BigQuery incompleta')
-@@ -419,12 +421,74 @@
+@@ -419,12 +421,98 @@
      need(x.get('completionTime') and int(x.get('succeededCount',0))==1 and int(x.get('failedCount',0))==0 and int(x.get('runningCount',0))==0,'Job no exitoso: '+jid)
      return x
  
++def diferencias(a,b,ruta='$',out=None,limite=500):
++    out=[] if out is None else out
++    if len(out)>=limite:return out
++    if isinstance(a,dict) and isinstance(b,dict):
++        for k in sorted(set(a)|set(b),key=str):
++            if k not in a:out.append((ruta+'.'+str(k),'<ausente>',b[k]))
++            elif k not in b:out.append((ruta+'.'+str(k),a[k],'<ausente>'))
++            else:diferencias(a[k],b[k],ruta+'.'+str(k),out,limite)
++    elif isinstance(a,(list,tuple)) and isinstance(b,(list,tuple)):
++        if len(a)!=len(b):out.append((ruta+'.length',len(a),len(b)))
++        for i,(x,y) in enumerate(zip(a,b)):diferencias(x,y,ruta+'['+str(i)+']',out,limite)
++    elif a!=b or type(a)!=type(b):out.append((ruta,a,b))
++    return out
++
++def exigir_igual(ok,historico,observado,mensaje,nombre):
++    """Misma comparacion que antes (ok); si falla deja el detalle por ruta JSON y detiene igual."""
++    if ok:return
++    difs=diferencias(json.loads(json.dumps(historico,default=str)),json.loads(json.dumps(observado,default=str)))
++    d=(_SIM_DIR if SIM else ROOT/'diagnostico_bloque4');d.mkdir(parents=True,exist_ok=True)
++    f=d/(nombre+'_diferencias.json');f.write_bytes(enc([{'ruta':r,'historico':h,'observado':o} for r,h,o in difs]))
++    for r,h,o in difs[:60]:log('DIFERENCIA',nombre,r,'| historico:',json.dumps(h,default=str)[:400],'| observado:',json.dumps(o,default=str)[:400])
++    log('DIFERENCIAS_TOTALES',nombre,len(difs),'| detalle:',f)
++    need(False,mensaje)
++
 +def construir_boot_002():
 +    ADAPTER=ADAPTER_002
 +    BOOT=BOOT_ORIGINAL.replace('doc = validar_firma(raw, sig, pem)\n','doc = validar_firma(raw, sig, pem)\n'+"exigir(doc['bootstrap_sha256']==sha(sys.orig_argv[sys.orig_argv.index('-c')+1].encode()), 'Bootstrap no autorizado')\n"+"ADAPTER = "+repr(ADAPTER)+"\
@@ -93,7 +117,7 @@
          time.sleep(45)
          save(stage+'_workflow_intent.json',{'workflow':WF,'stage':stage,'job':jid})
          r=api('POST',WH+'/'+WROOT+WF+'/executions',json={'argument':json.dumps({'run_id':CTX['run_id'],'attempt_id':CTX['attempt_id'],'stage':stage})});save(stage+'_workflow_submission.json',r)
-@@ -437,7 +501,7 @@
+@@ -437,7 +525,7 @@
          op=api('POST',RH+'/'+JROOT+'/'+jid+':run',json={});save(stage+'_run_submission.json',op);wait_op(RH,op,stage+'_run',1850)
      x=jobterminal(jid);save(stage+'_execution_verified.json',x)
      if workflow:
@@ -102,7 +126,7 @@
      return x
  
  def stagejob(stage,sa,files,physical=None):
-@@ -493,8 +557,8 @@
+@@ -493,8 +581,8 @@
      refs=refwalk(hist,histprefix);need(len(refs)==100,'Inventario historico no contiene 100 referencias completas')
      bq=bqc()
      for t,n in COUNTS.items():
@@ -113,7 +137,7 @@
      for t in ('ml_predicciones_riesgo','ml_corridas_registro'):need(bq.get_table(f'{P}.gold_analytics.{t}').num_rows==0,'ML ya contiene datos; no duplicar')
      # Exact source tree prepared by deployment; no remote downloads.
      src=ROOT/'correccion_build_01/build_context';need(src.is_dir(),'Fuentes del build no disponibles')
-@@ -518,17 +582,18 @@
+@@ -518,20 +606,21 @@
          need(len(m['files'])==1 and m['files'][0]['records_count']==56,'Delta no acreditado')
          delta=onlyref(m['files'][0]);df=t/'delta.parquet';df.write_bytes(read(cl,delta));report=jsonref(m['report_ref'])
          INV=physical.construir_version(histdir,df,candidate);need(INV['files_count']==101 and INV['records_count']==83186,'Candidato fisico incorrecto')
@@ -134,19 +158,32 @@
 +        need(sha(BOOT_002.encode())=='ad1274de72707e4bca7b93525f90ef99cfb182b6b4669be6f5e92d2fd9a7f760' and sha(BOOT.encode())=='a3130919ac2ac3f1cf6d5f28e9e1d36c6ebf6c00e7b6d0546b55bf3025405f57','Bootstrap 002/v2 distinto')
          compile(BOOT,'bootstrap_cierre','exec');need(len(BOOT.encode())<32000,'Bootstrap demasiado largo')
          # Pre-validate complete configuration and SQL locally before consent.
-         quality={'schema_version':'BVL-T22-GOLD-BIGQUERY-QUALITY-v1',**CTX,'execution_scope_sha256':p['execution_scope_sha256'],'transfer_sha256':p['mercado_transfer_sha256'],'quality_approved':True,'records_count':56,'staging_manifest':e['manifest'],'invento
-@@ -543,24 +608,45 @@
-         log('Suplemento firmado:',sha(ADAPTER.encode()),'| No modifica SQL, conteos, identidades ni la imagen existente.')
+-        quality={'schema_version':'BVL-T22-GOLD-BIGQUERY-QUALITY-v1',**CTX,'execution_scope_sha256':p['execution_scope_sha256'],'transfer_sha256':p['mercado_transfer_sha256'],'quality_approved':True,'records_count':56,'staging_manifest':e['manifest'],'invento
++        quality={'schema_version':'BVL-T22-GOLD-BIGQUERY-QUALITY-v1',**CTX,'execution_scope_sha256':p['execution_scope_sha256'],'transfer_sha256':p['mercado_transfer_sha256'],'quality_approved':True,'records_count':56,'staging_manifest':e['manifest'],'invento
+         datos={'parametros':p,'referencia':delta,'evento':{'project_id':P,'region':R,'run_id':run,'attempt_id':att,'silver_recibo':plan['registry']},'exclusion':exclusion,'maximum_bytes_billed':2*1024**3,'gold_approval_sha256':sha(enc(quality))}
+         context,queries,configs=operative.preparar(datos,GOLD)
+         # Verify permissions custom roles before any new grant.
+@@ -540,27 +629,51 @@
+             expected={'bvlBqFinalWriter':{'bigquery.tables.updateData'},'bvlBqStagingWriter':{'bigquery.tables.create','bigquery.tables.update','bigquery.tables.updateData'},'bvlBqJobSubmitter':{'bigquery.jobs.create'},'bvlBqLockReleaser':{'storage.objects.de
+             need(set(x['includedPermissions'])==expected,'Permisos del rol cambiados: '+ro)
+         log('PREFLIGHT_OK | 83186 mercado | 110255 total | 101 Parquet | bytes reales:',INV['bytes_total'])
+-        log('Suplemento firmado:',sha(ADAPTER.encode()),'| No modifica SQL, conteos, identidades ni la imagen existente.')
++        log('Suplemento historico 002:',sha(ADAPTER_002.encode()),'| suplemento v2 etapas nuevas:',sha(ADAPTER.encode()),'| No modifica SQL, conteos, identidades ni la imagen existente.')
          need(resume,'Este recuperador exige el checkpoint 002 existente')
-         need(json.loads((OUT/'scope.json').read_text())==scope and json.loads((OUT/'inventory.json').read_text())==INV,'Candidato o alcance previo diferente')
+-        need(json.loads((OUT/'scope.json').read_text())==scope and json.loads((OUT/'inventory.json').read_text())==INV,'Candidato o alcance previo diferente')
 -        need((OUT/'adapter.py').read_bytes()==ADAPTER.encode() and (OUT/'bootstrap.py').read_bytes()==BOOT.encode() and (OUT/'gold_workflow.yaml').read_bytes()==WORKFLOW.encode(),'Codigo previo diferente')
-+        need((OUT/'adapter.py').read_bytes()==ADAPTER_002.encode() and (OUT/'bootstrap.py').read_bytes()==BOOT_002.encode() and (OUT/'gold_workflow.yaml').read_bytes()==WORKFLOW.encode(),'Codigo previo diferente')
-         need(enc(json.loads((OUT/'preflight.json').read_text()))==enc({'params':p,'context':context,'configs':configs}),'Configuracion BigQuery previa diferente')
+-        need(enc(json.loads((OUT/'preflight.json').read_text()))==enc({'params':p,'context':context,'configs':configs}),'Configuracion BigQuery previa diferente')
 -        EXPIRY=PREVIOUS_EXPIRY; TERMINAL={}
 -        need(datetime.now(timezone.utc)<datetime.fromisoformat(EXPIRY.replace('Z','+00:00')),'Permisos anteriores vencidos; no renovar implicitamente')
 -        for tag,row in PREVIOUS_GRANTS.items():
 -            need(policy_has(row),'Permiso previo no vigente: '+tag)
 -            GRANTS.append(row)
++        _hs=json.loads((OUT/'scope.json').read_text());_hi=json.loads((OUT/'inventory.json').read_text())
++        exigir_igual(_hs==scope,_hs,scope,'Candidato o alcance previo diferente','scope')
++        exigir_igual(_hi==INV,_hi,INV,'Candidato o alcance previo diferente','inventory')
++        need((OUT/'adapter.py').read_bytes()==ADAPTER_002.encode() and (OUT/'bootstrap.py').read_bytes()==BOOT_002.encode() and (OUT/'gold_workflow.yaml').read_bytes()==WORKFLOW.encode(),'Codigo previo diferente')
++        _h=json.loads((OUT/'preflight.json').read_text());_a={'params':p,'context':context,'configs':configs}
++        exigir_igual(enc(_h)==enc(_a),_h,_a,'Configuracion BigQuery previa diferente','preflight')
 +        NUEVO=os.environ.get('BVL_F8_RENOVAR_HASTA','').strip()
 +        need(re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z',NUEVO) is not None,'Defina BVL_F8_RENOVAR_HASTA (UTC, YYYY-MM-DDTHH:MM:SSZ)')
 +        ahora=datetime.now(timezone.utc);nuevo_dt=datetime.fromisoformat(NUEVO.replace('Z','+00:00'))
@@ -190,7 +227,15 @@
              need(not glist(AUDIT+'remote_jobs/'+st+'/'),'Evidencia remota de etapa '+st)
          official=AUDIT.rsplit('attempt_id=',1)[0]+'resultado_run.json'
          need(not blob(client(),official).exists(retry=None),'Resultado oficial previo')
-@@ -582,20 +668,26 @@
+@@ -575,27 +688,33 @@
+             r,raw=obj(AUTH+name+'.json');sr,sig=obj(AUTH+name+'.sig')
+             need(raw==(OUT/(name+'.json')).read_bytes() and sig==(OUT/(name+'.sig')).read_bytes(),'Firma o documento local distinto '+name)
+             KEY.verify(sig,raw,ec.ECDSA(hashes.SHA256()));return r,sr,json.loads(raw)
+-        qr,qs,q=prior_signed('gold_quality');need(q==quality,'Quality distinta')
++        qr,qs,q=prior_signed('gold_quality');exigir_igual(q==quality,q,quality,'Quality distinta','gold_quality')
+         dr,raw=obj(AUTH+'bigquery_datos.json');need(raw==enc(datos),'Datos BigQuery distintos')
+         ar,asig,bqa=prior_signed('bigquery_authorization')
+         expected_bqa={'schema_version':'BVL-T21-BIGQUERY-AUTHORIZATION-v1','project':P,'region':R,'service_account':BQSA,**context,'authorization_id':att+'-bigquery','bigquery_authorized':True,'gold_quality_approved':True,'delete_authorized':False,'truncate_a
          def verify_window(doc):
              now=datetime.now(timezone.utc)
              need(datetime.fromisoformat(doc['not_before_utc'].replace('Z','+00:00'))<=now<datetime.fromisoformat(doc['expires_at_utc'].replace('Z','+00:00')),'Autorizacion firmada vencida')
@@ -226,7 +271,7 @@
          prefix=AUDIT+'remote_jobs/bigquery/'
          cr,cb=obj(prefix+'claim.json');rr,rb=obj(prefix+'receipt.json');r=json.loads(rb);c=json.loads(cb)
          need(c['input_sha256']==r['input_sha256']==ir['sha256'] and r['stage']=='bigquery','Recibo no vinculado')
-@@ -647,7 +739,7 @@
+@@ -647,7 +766,7 @@
          need(not blob(client(),LOCK).exists(retry=None) and jsonref(e['claim'])==claim,'Liberacion no verificada');relr,relraw=obj(AUDIT+'release/release_receipt.json');need(json.loads(relraw)['status']=='GOLD_LOCK_RELEASED_CLAIM_PRESERVED','Recibo de liberac
          log('RESERVA_GOLD_LIBERADA_CLAIM_CONSERVADO')
          finish_ml(rel,mlman,final,orf,osf,dp,regref,new)
@@ -235,7 +280,7 @@
          log('FASE_8_CERRADA_SUPERVISADA_OK',OUT/'CIERRE_FASE8.json')
  
  def fingerprint(uri):
-@@ -730,7 +822,10 @@
+@@ -730,7 +849,10 @@
          for jid in res['jobs']:
              job=bqc().get_job(jid);need(job.state=='DONE' and not job.error_result,'Job ML no terminal '+jid)
          return rr,res,pr,rep
@@ -247,7 +292,7 @@
      mod=fingerprint(mp);need(mod['objetos']>0 and rep['modelo']['huella']==mod,'Modelo ML no acreditado')
      bt=bqc();count=bt.get_table(res['staging']).num_rows;need(count>0 and bt.get_table(res['registro']).num_rows==1,'Staging ML incompatible')
      # Revoke Spark temporary writes before fixing checkpoint for final publication.
-@@ -738,8 +833,11 @@
+@@ -738,8 +860,11 @@
          if x['kind']=='bucket' and 'MLTemp' in x['condition']:
              gc('storage','buckets','remove-iam-policy-binding',x['resource'],'--member=serviceAccount:'+x['sa'],'--role='+x['role'],'--condition='+x['condition']);GRANTS.remove(x)
      log('ML_PROCESADO_OK | predicciones:',count,'| modelo:',mp)
@@ -260,7 +305,7 @@
      rr,published,pp,preport=execute('publicar');need(published['predicciones_uri']==res['predicciones_uri'] and fingerprint(rep['predicciones_uri'])==fp and fingerprint(mp)==mod,'Publicacion ML distinta del checkpoint')
      bt=bqc();need(bt.get_table(f'{P}.gold_analytics.ml_predicciones_riesgo').num_rows==count and bt.get_table(f'{P}.gold_analytics.ml_corridas_registro').num_rows==1,'Conteo ML final distinto')
      # Independent read-only duplicate and run reconciliation. Use deterministic single query and a bounded scan.
-@@ -748,12 +846,34 @@
+@@ -748,12 +873,34 @@
      for t,n in COUNTS.items():x=bt.get_table(f'{P}.gold_analytics.{t}');need(x.num_rows==n and x.labels.get('version_gold')==versions[t],'Gold cambio durante ML')
      ML_FINAL=rr;log('ML_PUBLICADO_Y_RECONCILIADO_OK',count)
  

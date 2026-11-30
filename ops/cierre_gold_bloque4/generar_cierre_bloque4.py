@@ -71,6 +71,7 @@ def generar(origen: str) -> str:
     # BOOT_002 se construye en una funcion de modulo: main() nunca asigna ADAPTER (evita UnboundLocalError).
     rep(BOOT_B + '\n', BOOT_B + '\n        BOOT_002=construir_boot_002()\n'
         f"        need(sha(BOOT_002.encode())=='{BOOT_002_SHA}' and sha(BOOT.encode())=='{BOOT_V2_SHA}','Bootstrap 002/v2 distinto')\n")
+    rep("def runjob(stage,jid,workflow=True):\n", DIAGNOSTICO + "\ndef runjob(stage,jid,workflow=True):\n")
     rep("def runjob(stage,jid,workflow=True):\n",
         "def construir_boot_002():\n    ADAPTER=ADAPTER_002\n    " + BOOT_A + "\n    " + BOOT_B + "\n    return BOOT\n\n"
         "def runjob(stage,jid,workflow=True):\n")
@@ -79,6 +80,21 @@ def generar(origen: str) -> str:
     rep("'source_hashes':SOURCE_HASHES,'adapter_source_sha256':sha(ADAPTER.encode()),'bootstrap_sha256':sha(BOOT.encode())}\n        need({k:v for k,v in doc.items()",
         "'source_hashes':SOURCE_HASHES,'adapter_source_sha256':sha(ADAPTER_002.encode()),'bootstrap_sha256':sha(BOOT_002.encode())}\n        need({k:v for k,v in doc.items()")
     rep("c['args']==['-c',BOOT,'bigquery']", "c['args']==['-c',BOOT_002,'bigquery']")
+    # Quality firmada (gold_quality.json) se emitio con el suplemento y bootstrap 002: datos/context/configs dependen de ella.
+    rep("'supplement_sha256':sha(ADAPTER.encode()),'bootstrap_sha256':sha(BOOT.encode()),'source_hashes':SOURCE_HASHES}\n        datos=",
+        "'supplement_sha256':sha(ADAPTER_002.encode()),'bootstrap_sha256':sha(BOOT_002.encode()),'source_hashes':SOURCE_HASHES}\n        datos=")
+    rep("log('Suplemento firmado:',sha(ADAPTER.encode()),",
+        "log('Suplemento historico 002:',sha(ADAPTER_002.encode()),'| suplemento v2 etapas nuevas:',sha(ADAPTER.encode()),")
+    # Diagnostico detallado (ruta JSON, historico, observado) sin relajar ninguna comparacion.
+    rep("need(enc(json.loads((OUT/'preflight.json').read_text()))==enc({'params':p,'context':context,'configs':configs}),'Configuracion BigQuery previa diferente')",
+        "_h=json.loads((OUT/'preflight.json').read_text());_a={'params':p,'context':context,'configs':configs}\n"
+        "        exigir_igual(enc(_h)==enc(_a),_h,_a,'Configuracion BigQuery previa diferente','preflight')")
+    rep("need(json.loads((OUT/'scope.json').read_text())==scope and json.loads((OUT/'inventory.json').read_text())==INV,'Candidato o alcance previo diferente')",
+        "_hs=json.loads((OUT/'scope.json').read_text());_hi=json.loads((OUT/'inventory.json').read_text())\n"
+        "        exigir_igual(_hs==scope,_hs,scope,'Candidato o alcance previo diferente','scope')\n"
+        "        exigir_igual(_hi==INV,_hi,INV,'Candidato o alcance previo diferente','inventory')")
+    rep("qr,qs,q=prior_signed('gold_quality');need(q==quality,'Quality distinta')",
+        "qr,qs,q=prior_signed('gold_quality');exigir_igual(q==quality,q,quality,'Quality distinta','gold_quality')")
 
     # 3. Conteos posteriores al MERGE.
     rep("need(x.num_rows==n-(56 if t=='mercado_valor_diario' else 0) and x.labels.get('version_gold')==OLD,'BigQuery base distinta '+t)",
@@ -186,6 +202,31 @@ def generar(origen: str) -> str:
     compile(t, 'cerrar_fase8_002_bloque4.py', 'exec')
     return t
 
+
+DIAGNOSTICO = r'''def diferencias(a,b,ruta='$',out=None,limite=500):
+    out=[] if out is None else out
+    if len(out)>=limite:return out
+    if isinstance(a,dict) and isinstance(b,dict):
+        for k in sorted(set(a)|set(b),key=str):
+            if k not in a:out.append((ruta+'.'+str(k),'<ausente>',b[k]))
+            elif k not in b:out.append((ruta+'.'+str(k),a[k],'<ausente>'))
+            else:diferencias(a[k],b[k],ruta+'.'+str(k),out,limite)
+    elif isinstance(a,(list,tuple)) and isinstance(b,(list,tuple)):
+        if len(a)!=len(b):out.append((ruta+'.length',len(a),len(b)))
+        for i,(x,y) in enumerate(zip(a,b)):diferencias(x,y,ruta+'['+str(i)+']',out,limite)
+    elif a!=b or type(a)!=type(b):out.append((ruta,a,b))
+    return out
+
+def exigir_igual(ok,historico,observado,mensaje,nombre):
+    """Misma comparacion que antes (ok); si falla deja el detalle por ruta JSON y detiene igual."""
+    if ok:return
+    difs=diferencias(json.loads(json.dumps(historico,default=str)),json.loads(json.dumps(observado,default=str)))
+    d=(_SIM_DIR if SIM else ROOT/'diagnostico_bloque4');d.mkdir(parents=True,exist_ok=True)
+    f=d/(nombre+'_diferencias.json');f.write_bytes(enc([{'ruta':r,'historico':h,'observado':o} for r,h,o in difs]))
+    for r,h,o in difs[:60]:log('DIFERENCIA',nombre,r,'| historico:',json.dumps(h,default=str)[:400],'| observado:',json.dumps(o,default=str)[:400])
+    log('DIFERENCIAS_TOTALES',nombre,len(difs),'| detalle:',f)
+    need(False,mensaje)
+'''
 
 SIM_BLOCK = r'''class SimulacionTerminada(Exception):
     pass

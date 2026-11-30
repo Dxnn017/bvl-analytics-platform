@@ -1,6 +1,3 @@
-== 9a993ce (defectuosa) vs original:
-LECTURA_ANTES_DE_ASIGNAR main ADAPTER
-HALLAZGOS_NUEVOS 1
 == corregida vs original:
 HALLAZGOS_NUEVOS 0
 == corregida (absoluto):

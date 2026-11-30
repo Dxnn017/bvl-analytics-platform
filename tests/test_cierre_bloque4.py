@@ -384,3 +384,32 @@ def test_simulacion_bloquea_toda_escritura(modulo):
     ns["confirm"]("texto", "PALABRA")  # no bloquea en simulacion
     ruta = ns["save"]("x.json", {"a": 1})
     assert str(ruta).startswith(str(ns["_SIM_DIR"])) and json.loads(ruta.read_text()) == {"a": 1}
+
+
+# ------------------------------------------------------------- Quality historica 002 y diagnostico de diferencias
+
+def test_quality_firmada_usa_suplemento_y_bootstrap_002():
+    linea = next(l for l in SCRIPT.splitlines() if "quality={'schema_version':'BVL-T22-GOLD-BIGQUERY-QUALITY-v1'" in l)
+    assert "'supplement_sha256':sha(ADAPTER_002.encode())" in linea and "'bootstrap_sha256':sha(BOOT_002.encode())" in linea
+    assert "sha(ADAPTER.encode())" not in linea and "sha(BOOT.encode())" not in linea
+
+
+def test_comparaciones_historicas_con_diagnostico_sin_relajar():
+    assert "exigir_igual(enc(_h)==enc(_a),_h,_a,'Configuracion BigQuery previa diferente','preflight')" in SCRIPT
+    assert "exigir_igual(q==quality,q,quality,'Quality distinta','gold_quality')" in SCRIPT
+    assert "exigir_igual(_hs==scope," in SCRIPT and "exigir_igual(_hi==INV," in SCRIPT
+
+
+def test_diagnostico_rutas_json(modulo, tmp_path):
+    ns = modulo(False)
+    ns["ROOT"] = tmp_path
+    hist = {"params": {"a": 1, "b": [1, 2]}, "context": {"gold_approval_sha256": "aaa", "x": 1}, "configs": {}}
+    obs = {"params": {"a": 1, "b": [1, 3]}, "context": {"gold_approval_sha256": "bbb"}, "configs": {"n": 1}}
+    difs = ns["diferencias"](hist, obs)
+    assert ("$.params.b[1]", 2, 3) in difs and ("$.context.gold_approval_sha256", "aaa", "bbb") in difs
+    assert ("$.context.x", 1, "<ausente>") in difs and ("$.configs.n", "<ausente>", 1) in difs
+    with pytest.raises(RuntimeError, match="Configuracion BigQuery previa diferente"):
+        ns["exigir_igual"](False, hist, obs, "Configuracion BigQuery previa diferente", "preflight")
+    detalle = json.loads((tmp_path / "diagnostico_bloque4" / "preflight_diferencias.json").read_text())
+    assert {d["ruta"] for d in detalle} == {r for r, _, _ in difs}
+    ns["exigir_igual"](True, hist, obs, "no debe fallar", "x")
