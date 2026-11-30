@@ -58,6 +58,7 @@ class Config:
     workflow_local_autorun: bool = True
     limite_bytes: int = 25 * 1024 * 1024   # mismo tope que la prevalidación oficial F8
     ml_local: str | None = None          # carpeta de backend.ml_local (predicciones locales no publicadas)
+    ingesta_apagada: bool = False        # BVL_INGESTA_DESHABILITADA=1: carga manual apagada por gobierno (Quality)
     # Contratos F8 (rama pipeline-daniela) y Gold incremental (rama analytics-piero)
     control_bucket: str = "bvl26-control-7f3a9c"
     run_index_template: str | None = None    # gs://.../preflight_id={preflight_id}.json → {"run_id", "attempt_id"}
@@ -74,12 +75,17 @@ class Config:
     @property
     def ingesta_habilitada(self) -> bool:
         """Modo mixto (BVL_ENV=local + BVL_LECTURAS=bigquery) = solo lectura: no se mezcla Gold local con BigQuery."""
+        if self.ingesta_apagada:
+            return False
         return self.es_gcp or not self.lee_bigquery
 
     def tabla(self, nombre: str, dataset: str | None = None) -> str:
         return f"`{self.proyecto}.{dataset or self.dataset_gold}.{nombre}`"
 
     def validar_ingesta(self) -> None:
+        if self.ingesta_apagada:
+            raise ErrorConfiguracion("Carga manual deshabilitada por gobierno de datos (BVL_INGESTA_DESHABILITADA=1): "
+                                     "la web es de solo lectura sobre Gold y ML oficiales.")
         if not self.ingesta_habilitada:
             raise ErrorConfiguracion("Carga deshabilitada: el backend está en modo solo lectura BigQuery "
                                      "(BVL_LECTURAS=bigquery con BVL_ENV=local). La ingesta se habilita con "
@@ -144,6 +150,7 @@ def cargar(entorno: dict | None = None) -> Config:
         ml_staging_db=_ruta(e.get("ML_STAGING_DB"), RAIZ / "outputs/tmp/ml_staging.sqlite"),
         workflow_local_autorun=_bool(e.get("LOCAL_WORKFLOW_AUTORUN"), True),
         ml_local=(e.get("BVL_ML_LOCAL") or "").strip() or None,
+        ingesta_apagada=_bool(e.get("BVL_INGESTA_DESHABILITADA"), False),
         control_bucket=e.get("CONTROL_BUCKET") or "bvl26-control-7f3a9c",
         # Por defecto, el índice que escribe el promotor candidato (scripts/orquestacion/promotor_landing_bronze.py).
         run_index_template=(e.get("RUN_INDEX_URI_TEMPLATE") or "").strip()

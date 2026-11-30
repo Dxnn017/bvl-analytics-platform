@@ -289,7 +289,8 @@ describe("web", () => {
     expect(aviso.textContent).toContain("no escriben en BigQuery");
     // El aviso Gold es distinto del aviso ML y documenta el hueco de cobertura.
     const gold = screen.getByTestId("aviso-gold");
-    expect(gold.textContent).toContain("certificación oficial");
+    expect(gold.textContent).toContain("publicados oficialmente");
+    expect(gold.textContent).toContain("110 255");
     expect(gold.textContent).toMatch(/31 dic.? 2025/i);
     expect(gold).not.toBe(aviso);
     expect(screen.queryByTestId("chip-sintetico")).toBeNull();
