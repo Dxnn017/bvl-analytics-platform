@@ -1,0 +1,55 @@
+{
+  "verificado_utc": "2026-11-30T04:22:21Z",
+  "acceso": "privado via proxy autenticado (matthew)",
+  "anonimo_directo": 403,
+  "vistas": [
+    {
+      "vista": "Mercado",
+      "endpoint": "/api/indicadores/mercado?dias=1",
+      "http": 200,
+      "segundos": 4.35,
+      "error": null,
+      "muestra": "{\"disponible\": true, \"periodo\": {\"desde\": \"2026-11-26\", \"hasta\": \"2026-11-27\", \"gold_min\": \"2021-01-04\", \"gold_max\": \"2026-11-27\"}, \"moneda\": null, \"monedas_disponibles\": [\"DOLARES\", \"SIN_MONEDA\", \"SOLES\"]}"
+    },
+    {
+      "vista": "Analitica",
+      "endpoint": "/api/analitica/mercado?desde=2025-01-01&hasta=2025-12-31",
+      "http": 200,
+      "segundos": 7.06,
+      "error": null,
+      "muestra": "{\"disponible\": true, \"resumen\": {\"desde\": \"2025-01-02\", \"hasta\": \"2025-12-31\", \"valores\": 521, \"dias_negociacion\": 246, \"observaciones\": 23921, \"observaciones_retorno\": 23785, \"movimientos_altos\": 5859, \"tasa_movimientos_altos\": 0"
+    },
+    {
+      "vista": "Empresas",
+      "endpoint": "/api/analitica/empresas?desde=2025-01-01&hasta=2025-12-31",
+      "http": 200,
+      "segundos": 3.87,
+      "error": null,
+      "muestra": "{\"disponible\": true, \"resumen\": {\"empresas\": 289, \"informes\": 5156, \"periodo_max\": \"2025-T4\", \"fecha_max\": \"2025-12-31\", \"moneda_principal\": \"PEN\", \"con_utilidad\": 199, \"con_perdida\": 88, \"endeudamiento\": {\"p25\": 20.11201342339472"
+    },
+    {
+      "vista": "Riesgo del dia",
+      "endpoint": "/api/resumen?version=rf-bvl-gold-v3&horizonte=5",
+      "http": 200,
+      "segundos": 2.55,
+      "error": null,
+      "muestra": "{\"fechas\": [], \"fecha\": null}"
+    },
+    {
+      "vista": "Por valor / Predicciones",
+      "endpoint": "/api/nemonicos?version=rf-bvl-gold-v3&horizonte=5",
+      "http": 200,
+      "segundos": 2.49,
+      "error": null,
+      "muestra": "{\"nemonicos\": [], \"destacado\": null}"
+    },
+    {
+      "vista": "Seguimiento (corridas)",
+      "endpoint": "/api/corridas?n=3",
+      "http": 200,
+      "segundos": 2.42,
+      "error": null,
+      "muestra": "{\"corridas\": [], \"evaluacion\": null}"
+    }
+  ]
+}
