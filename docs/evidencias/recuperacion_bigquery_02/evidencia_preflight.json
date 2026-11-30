@@ -1,0 +1,85 @@
+{
+  "claves_mercado": {
+    "distintas": 83186,
+    "filas": 83186
+  },
+  "configuraciones_y_contexto_coinciden": true,
+  "conteos": {
+    "actividad_sab_diaria": {
+      "modified": "2026-11-29T10:26:46.520000+00:00",
+      "num_rows": 21911,
+      "version_gold": "v01-gold-v3-20261128t175208z-067ad9ef"
+    },
+    "empresa_trimestre": {
+      "modified": "2026-11-29T10:26:46.717000+00:00",
+      "num_rows": 5158,
+      "version_gold": "v01-gold-v3-20261128t175208z-067ad9ef"
+    },
+    "mercado_valor_diario": {
+      "modified": "2026-11-29T23:32:25.777000+00:00",
+      "num_rows": 83186,
+      "version_gold": "v01-gold-v3-20261128t175208z-067ad9ef"
+    }
+  },
+  "firma_recuperacion_01_verificada": true,
+  "fuentes_coinciden_con_f74812e": true,
+  "generado_utc": "2026-11-30T00:30:41Z",
+  "jobs": {
+    "load": {
+      "creation_time": "2026-11-29T23:05:33.637000+00:00",
+      "end_time": "2026-11-29T23:05:34.704000+00:00",
+      "error": null,
+      "job_id": "bvl_t21_load_ef5f0a905203bcebee71ca21165696d46b44250c47d53eb6971b10bf5375b1cd",
+      "state": "DONE",
+      "statement_type": null,
+      "user_email": "sa-bvl-bigquery@bvl-analytics-2026.iam.gserviceaccount.com"
+    },
+    "merge": {
+      "creation_time": "2026-11-29T23:31:41+00:00",
+      "end_time": "2026-11-29T23:32:26.021000+00:00",
+      "error": null,
+      "job_id": "bvl_t21_merge_38d2fbcb96b900a78b4b3df570f86d489969440642cb68186391a3d18e7ed58b",
+      "state": "DONE",
+      "statement_type": "SCRIPT",
+      "user_email": "sa-bvl-bigquery@bvl-analytics-2026.iam.gserviceaccount.com"
+    },
+    "precheck": {
+      "creation_time": "2026-11-29T23:31:38.728000+00:00",
+      "end_time": "2026-11-29T23:31:40.007000+00:00",
+      "error": null,
+      "job_id": "bvl_t21_precheck_c9c041fd0d6cc63dd2fb533f40eaf985c4800cef0942000e62d1a33330c0c035",
+      "state": "DONE",
+      "statement_type": "SELECT",
+      "user_email": "sa-bvl-bigquery@bvl-analytics-2026.iam.gserviceaccount.com"
+    },
+    "reconcile": null,
+    "verify_commit": null
+  },
+  "recuperacion_01": {
+    "autorizacion": {
+      "generation": "1795995073883670",
+      "sha256": "9e8028ed785c7df0e2f136f1e9061abe11c40a6eb3620172993af88746852262",
+      "size_bytes": 5358,
+      "uri": "gs://bvl26-control-7f3a9c/authorizations/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/cierre_productivo/recovery/bigquery-01/recovery_authorization.json"
+    },
+    "claim": {
+      "generation": "1795995097634877",
+      "sha256": "15906ffa9be80430354ad20abbb31151b326224701661b06aedddd4fe9615e33",
+      "size_bytes": 1555,
+      "uri": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/recoveries/bigquery/01/claim.json"
+    },
+    "error": {
+      "generation": "1795995105534338",
+      "sha256": "a4f9cf3c23c6816330bc376027571367d541584c24ed3f09b3d2dfe628d7ca6f",
+      "size_bytes": 131399,
+      "uri": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/recoveries/bigquery/01/error.json"
+    }
+  },
+  "ruta_firmas": "gs://bvl26-control-7f3a9c/authorizations/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/cierre_productivo/recovery/bigquery-02/",
+  "sha256": {
+    "bigquery_authorization_renovada.json": "4ec0814e72e19db372f05c2ce4c3aed6423994885af619536861512a5856a08e",
+    "bootstrap.py": "876c71a694e7fe9fb21baa70236a1f42e079423e9ce83c107a742a4841f021c5",
+    "recovery_authorization.json": "c26e16be7b4230940adba6f1cdf458ea83bc42e0a0068eb9f9548febc808abda"
+  },
+  "staging_delta": 56
+}

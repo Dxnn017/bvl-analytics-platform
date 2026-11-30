@@ -1,0 +1,26 @@
+tests/test_recuperacion_bigquery_02.py::test_v1_reproduce_recursion_con_job_en_curso PASSED
+tests/test_recuperacion_bigquery_02.py::test_v3_presenta_reconcile_y_espera_sin_recursion PASSED
+tests/test_recuperacion_bigquery_02.py::test_v3_job_largo_no_agota_la_pila PASSED
+tests/test_recuperacion_bigquery_02.py::test_v3_result_de_la_libreria_no_recursa PASSED
+tests/test_recuperacion_bigquery_02.py::test_v3_get_job_expone_estado_remoto PASSED
+tests/test_recuperacion_bigquery_02.py::test_v3_prohibe_reenviar_precheck_y_merge
+tests/test_recuperacion_bigquery_02.py::test_v3_prohibe_reenviar_precheck_y_merge
+tests/test_recuperacion_bigquery_02.py::test_v3_prohibe_load
+tests/test_recuperacion_bigquery_02.py::test_v3_prohibe_load
+tests/test_recuperacion_bigquery_02.py::test_v3_prohibe_load
+tests/test_recuperacion_bigquery_02.py::test_v3_prohibe_load
+tests/test_recuperacion_bigquery_02.py::test_v3_rechaza_jobs_fuera_de_alcance PASSED
+tests/test_recuperacion_bigquery_02.py::test_v3_rechaza_sql_o_configuracion_distintos PASSED
+tests/test_recuperacion_bigquery_02.py::test_v3_no_reenvia_un_job_existente PASSED
+tests/test_recuperacion_bigquery_02.py::test_v3_verifica_vigencia_antes_de_enviar PASSED
+tests/test_recuperacion_bigquery_02.py::test_v3_job_con_error_falla PASSED
+tests/test_recuperacion_bigquery_02.py::test_v3_espera_con_plazo PASSED
+tests/test_recuperacion_bigquery_02.py::test_renovacion_valida PASSED
+tests/test_recuperacion_bigquery_02.py::test_renovacion_no_puede_cambiar_campos_vinculados
+tests/test_recuperacion_bigquery_02.py::test_renovacion_no_puede_cambiar_campos_vinculados
+tests/test_recuperacion_bigquery_02.py::test_renovacion_no_puede_cambiar_campos_vinculados
+tests/test_recuperacion_bigquery_02.py::test_renovacion_exige_id_nuevo_y_mas_vigencia PASSED
+tests/test_recuperacion_bigquery_02.py::test_renovacion_no_admite_campos_nuevos_ni_faltantes PASSED
+tests/test_recuperacion_bigquery_02.py::test_normalizar_job_type PASSED
+tests/test_recuperacion_bigquery_02.py::test_importar_no_ejecuta_nada PASSED
+============================= 25 passed in 0.64s ==============================
