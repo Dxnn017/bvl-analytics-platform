@@ -41,3 +41,6 @@ outputs/*.sqlite
 spark-warehouse/
 artifacts/
 outputs/entrega_f8_ml/
+
+# Predicciones ML locales empaquetadas para la imagen web (se regeneran con ops/web/preparar_ml_web.py)
+ml_web/

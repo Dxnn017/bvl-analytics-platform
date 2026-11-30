@@ -19,7 +19,7 @@ P, R = 'bvl-analytics-2026', 'southamerica-west1'
 SERVICIO = 'bvl-web'
 SA = 'sa-bvl-app@bvl-analytics-2026.iam.gserviceaccount.com'
 BASE = f'https://run.googleapis.com/v2/projects/{P}/locations/{R}/services'
-ENV = {'BVL_ENV': 'gcp', 'BVL_LECTURAS': 'bigquery', 'ENABLE_FINAL_GOLD_WRITE': 'false', 'BVL_PRECALENTAR': '0'}
+ENV = {'BVL_ENV': 'gcp', 'BVL_LECTURAS': 'bigquery', 'ENABLE_FINAL_GOLD_WRITE': 'false', 'BVL_PRECALENTAR': '0', 'BVL_ML_LOCAL': '/app/ml_web'}
 
 
 def main():

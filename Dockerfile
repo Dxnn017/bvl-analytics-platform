@@ -22,6 +22,8 @@ COPY scripts/processing/__init__.py scripts/processing/etiqueta.py scripts/proce
 # La misma imagen sirve al servicio de orquestación (scripts.orquestacion.servicio:app), con otra cuenta.
 COPY scripts/orquestacion/ scripts/orquestacion/
 COPY config/ config/
+# Predicciones ML locales (no publicadas) hasta que el job oficial publique en gold_analytics.ml_*
+COPY ml_web/ ml_web/
 COPY --from=web /web/dist web/dist
 RUN useradd --create-home --uid 10001 app && chown -R app /app
 USER app
