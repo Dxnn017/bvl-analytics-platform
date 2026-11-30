@@ -68,11 +68,12 @@ def generar(origen: str) -> str:
     rep(lineas[a_idx[0]] + '\n', lineas[a_idx[0]] + '\nADAPTER_002 = ADAPTER\nADAPTER = ' + repr(adapter_v2) + '\n')
     rep("'physical_inventory_sha256':sha(enc(INV)),'supplement_sha256':sha(ADAPTER.encode())}",
         "'physical_inventory_sha256':sha(enc(INV)),'supplement_sha256':sha(ADAPTER_002.encode())}")
-    rep(BOOT_B + '\n', BOOT_B + '\n        BOOT_V2=BOOT\n        BOOT_002=BOOT_ORIGINAL;ADAPTER_V2=ADAPTER;ADAPTER=ADAPTER_002\n'
-        '        ' + BOOT_A.replace('BOOT=BOOT_ORIGINAL', 'BOOT_002=BOOT_ORIGINAL') + '\n'
-        '        ' + BOOT_B.replace('BOOT=BOOT.', 'BOOT_002=BOOT_002.') + '\n'
-        '        ADAPTER=ADAPTER_V2;BOOT=BOOT_V2\n'
+    # BOOT_002 se construye en una funcion de modulo: main() nunca asigna ADAPTER (evita UnboundLocalError).
+    rep(BOOT_B + '\n', BOOT_B + '\n        BOOT_002=construir_boot_002()\n'
         f"        need(sha(BOOT_002.encode())=='{BOOT_002_SHA}' and sha(BOOT.encode())=='{BOOT_V2_SHA}','Bootstrap 002/v2 distinto')\n")
+    rep("def runjob(stage,jid,workflow=True):\n",
+        "def construir_boot_002():\n    ADAPTER=ADAPTER_002\n    " + BOOT_A + "\n    " + BOOT_B + "\n    return BOOT\n\n"
+        "def runjob(stage,jid,workflow=True):\n")
     rep("(OUT/'adapter.py').read_bytes()==ADAPTER.encode() and (OUT/'bootstrap.py').read_bytes()==BOOT.encode()",
         "(OUT/'adapter.py').read_bytes()==ADAPTER_002.encode() and (OUT/'bootstrap.py').read_bytes()==BOOT_002.encode()")
     rep("'source_hashes':SOURCE_HASHES,'adapter_source_sha256':sha(ADAPTER.encode()),'bootstrap_sha256':sha(BOOT.encode())}\n        need({k:v for k,v in doc.items()",
@@ -127,13 +128,15 @@ def generar(origen: str) -> str:
         "        ahora=datetime.now(timezone.utc);nuevo_dt=datetime.fromisoformat(NUEVO.replace('Z','+00:00'))\n"
         "        need(ahora+timedelta(minutes=30)<=nuevo_dt<=ahora+timedelta(hours=8),'Vencimiento renovado fuera de 30 min a 8 h')\n"
         "        EXPIRY=NUEVO; TERMINAL={}\n"
-        "        REN=ROOT/'renovacion_bloque4';REN.mkdir(exist_ok=True)\n"
+        "        REN=(_SIM_DIR if SIM else ROOT/'renovacion_bloque4');REN.mkdir(exist_ok=True)\n"
         "        confirm(f'Se renovaran {len(PREVIOUS_GRANTS)} permisos operativos con el mismo alcance (vencian {PREVIOUS_EXPIRY}) hasta {NUEVO}.','RENOVAR_PERMISOS')\n"
         "        for tag,row in sorted(PREVIOUS_GRANTS.items()):\n"
         "            viejo=row['condition'];nueva=viejo.replace(\"timestamp('\"+PREVIOUS_EXPIRY+\"')\",\"timestamp('\"+NUEVO+\"')\")\n"
         "            need(nueva!=viejo and nueva.count(NUEVO)==1 and nueva.replace(NUEVO,PREVIOUS_EXPIRY)==viejo,'Condicion IAM no renovable: '+tag)\n"
         "            nrow={**row,'condition':nueva}\n"
         "            (REN/('iam_intent_'+tag+'.json')).write_bytes(enc(nrow))\n"
+        "            if SIM:\n"
+        "                log('[SIMULACION] renovaria',tag,NUEVO);GRANTS.append(nrow);continue\n"
         "            base_cmd={'project':['projects'],'bucket':['storage','buckets'],'account':['iam','service-accounts']}[row['kind']]\n"
         "            if policy_has(row):gc(*base_cmd,'remove-iam-policy-binding',row['resource'],'--member=serviceAccount:'+row['sa'],'--role='+row['role'],'--condition='+viejo)\n"
         "            if not policy_has(nrow):gc(*base_cmd,'add-iam-policy-binding',row['resource'],'--member=serviceAccount:'+row['sa'],'--role='+row['role'],'--condition='+nueva)\n"
@@ -173,8 +176,38 @@ def generar(origen: str) -> str:
     # 7. Retiro verificado de los permisos de la recuperacion 02 antes del revoke final.
     rep("def runjob(stage,jid,workflow=True):\n", RETIRO_REC02 + "\ndef runjob(stage,jid,workflow=True):\n")
     rep("        no_active();revoke();save('CIERRE_FASE8.json'", "        no_active();retirar_recovery02();revoke();save('CIERRE_FASE8.json'")
+    # 8. Modo simulacion (BVL_F8_SIMULAR=1): ensayo integral con evidencias reales, sin escrituras.
+    rep("if __name__=='__main__':\n    try: main()\n    except Exception as e:\n",
+        SIM_BLOCK + "if __name__=='__main__':\n    try: main()\n"
+        "    except SimulacionTerminada as s:\n"
+        "        log('SIMULACION_OK_SIN_CAMBIOS | arranque, preflight, renovacion simulada y verificaciones completas | detenida antes de:',str(s));sys.exit(0)\n"
+        "    except Exception as e:\n")
+    rep("        if OUT.exists():\n            try:save('error_'", "        if OUT.exists() and not SIM:\n            try:save('error_'")
     compile(t, 'cerrar_fase8_002_bloque4.py', 'exec')
     return t
+
+
+SIM_BLOCK = r'''class SimulacionTerminada(Exception):
+    pass
+SIM=os.environ.get('BVL_F8_SIMULAR','')=='1'
+if SIM:
+    import tempfile as _sim_tmp
+    _SIM_DIR=Path(_sim_tmp.mkdtemp(prefix='bvl_f8_simulacion_'))
+    _gc_real,_api_real=gc,api
+    _MUT={'add-iam-policy-binding','remove-iam-policy-binding','set-iam-policy','asymmetric-sign','execute','deploy','create','delete','update','cancel','cp','rm','mv','submit'}
+    def gc(*a):
+        s=[str(x) for x in a]
+        if any(t in _MUT for t in s):raise SimulacionTerminada('gcloud '+' '.join(s)[:300])
+        return _gc_real(*a)
+    def api(method,url,**kw):
+        if method!='GET':raise SimulacionTerminada(method+' '+url)
+        return _api_real(method,url,**kw)
+    def create(cl,u,raw,ctype='application/json'):raise SimulacionTerminada('crear '+u)
+    def save(n,d):
+        raw=d if isinstance(d,bytes) else enc(d);(_SIM_DIR/n).write_bytes(raw);return _SIM_DIR/n
+    def confirm(text,word):log('[SIMULACION] se pediria '+word+' | '+text)
+    log('MODO SIMULACION: sin escrituras GCS, IAM, KMS ni ejecuciones; evidencia local en',_SIM_DIR)
+'''
 
 
 # Ejecucion historica unica del workflow Gold (bigquery, 29/11 23:05): SUCCEEDED con BLOCK_AND_RECOVER

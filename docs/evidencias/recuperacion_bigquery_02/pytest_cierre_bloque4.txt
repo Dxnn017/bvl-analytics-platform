@@ -24,4 +24,9 @@ tests/test_cierre_bloque4.py::test_workflow_historico_rechaza_alteraciones
 tests/test_cierre_bloque4.py::test_workflow_historico_rechaza_alteraciones
 tests/test_cierre_bloque4.py::test_workflow_historico_rechaza_alteraciones
 tests/test_cierre_bloque4.py::test_workflow_historico_rechaza_otra_ejecucion PASSED
-============================= 26 passed in 0.69s ==============================
+tests/test_cierre_bloque4.py::test_alcance_sin_lecturas_antes_de_asignar_ni_nombres_indefinidos PASSED
+tests/test_cierre_bloque4.py::test_analizador_detecta_el_error_de_9a993ce PASSED
+tests/test_cierre_bloque4.py::test_main_no_asigna_adapter PASSED
+tests/test_cierre_bloque4.py::test_modulo_carga_y_construye_ambos_bootstraps PASSED
+tests/test_cierre_bloque4.py::test_simulacion_bloquea_toda_escritura PASSED
+============================= 31 passed in 1.30s ==============================

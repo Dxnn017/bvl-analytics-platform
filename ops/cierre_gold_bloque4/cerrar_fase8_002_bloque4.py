@@ -421,6 +421,12 @@ def jobterminal(jid):
     need(x.get('completionTime') and int(x.get('succeededCount',0))==1 and int(x.get('failedCount',0))==0 and int(x.get('runningCount',0))==0,'Job no exitoso: '+jid)
     return x
 
+def construir_boot_002():
+    ADAPTER=ADAPTER_002
+    BOOT=BOOT_ORIGINAL.replace('doc = validar_firma(raw, sig, pem)\n','doc = validar_firma(raw, sig, pem)\n'+"exigir(doc['bootstrap_sha256']==sha(sys.orig_argv[sys.orig_argv.index('-c')+1].encode()), 'Bootstrap no autorizado')\n"+"ADAPTER = "+repr(ADAPTER)+"\nexigir(doc['adapter_source_sha256']==sha(ADAPTER.encode()), 'Suplemento no autorizado')\n",1)
+    BOOT=BOOT.replace('    proceso = subprocess.run(\n',"    comando = [sys.executable, '-c', ADAPTER, str(doc['inventory_bytes']), json.dumps(doc['source_hashes']), *comando[1:]]\n    proceso = subprocess.run(\n",1)
+    return BOOT
+
 def run_iam(jid,accion,member,role,condition):
     """IAM de Cloud Run Job por REST v2 con politica version 3 (condiciones temporales) y verificacion."""
     need(accion in ('add','remove') and condition.startswith('^@^title=') and '@expression=' in condition,'IAM Cloud Run invalido')
@@ -586,11 +592,7 @@ def main():
         # Make a ratifiable wrapper around the existing original bootstrap. Signature gates are unchanged.
         BOOT=BOOT_ORIGINAL.replace('doc = validar_firma(raw, sig, pem)\n','doc = validar_firma(raw, sig, pem)\n'+"exigir(doc['bootstrap_sha256']==sha(sys.orig_argv[sys.orig_argv.index('-c')+1].encode()), 'Bootstrap no autorizado')\n"+"ADAPTER = "+repr(ADAPTER)+"\nexigir(doc['adapter_source_sha256']==sha(ADAPTER.encode()), 'Suplemento no autorizado')\n",1)
         BOOT=BOOT.replace('    proceso = subprocess.run(\n',"    comando = [sys.executable, '-c', ADAPTER, str(doc['inventory_bytes']), json.dumps(doc['source_hashes']), *comando[1:]]\n    proceso = subprocess.run(\n",1)
-        BOOT_V2=BOOT
-        BOOT_002=BOOT_ORIGINAL;ADAPTER_V2=ADAPTER;ADAPTER=ADAPTER_002
-        BOOT_002=BOOT_ORIGINAL.replace('doc = validar_firma(raw, sig, pem)\n','doc = validar_firma(raw, sig, pem)\n'+"exigir(doc['bootstrap_sha256']==sha(sys.orig_argv[sys.orig_argv.index('-c')+1].encode()), 'Bootstrap no autorizado')\n"+"ADAPTER = "+repr(ADAPTER)+"\nexigir(doc['adapter_source_sha256']==sha(ADAPTER.encode()), 'Suplemento no autorizado')\n",1)
-        BOOT_002=BOOT_002.replace('    proceso = subprocess.run(\n',"    comando = [sys.executable, '-c', ADAPTER, str(doc['inventory_bytes']), json.dumps(doc['source_hashes']), *comando[1:]]\n    proceso = subprocess.run(\n",1)
-        ADAPTER=ADAPTER_V2;BOOT=BOOT_V2
+        BOOT_002=construir_boot_002()
         need(sha(BOOT_002.encode())=='ad1274de72707e4bca7b93525f90ef99cfb182b6b4669be6f5e92d2fd9a7f760' and sha(BOOT.encode())=='a3130919ac2ac3f1cf6d5f28e9e1d36c6ebf6c00e7b6d0546b55bf3025405f57','Bootstrap 002/v2 distinto')
         compile(BOOT,'bootstrap_cierre','exec');need(len(BOOT.encode())<32000,'Bootstrap demasiado largo')
         # Pre-validate complete configuration and SQL locally before consent.
@@ -613,13 +615,15 @@ def main():
         ahora=datetime.now(timezone.utc);nuevo_dt=datetime.fromisoformat(NUEVO.replace('Z','+00:00'))
         need(ahora+timedelta(minutes=30)<=nuevo_dt<=ahora+timedelta(hours=8),'Vencimiento renovado fuera de 30 min a 8 h')
         EXPIRY=NUEVO; TERMINAL={}
-        REN=ROOT/'renovacion_bloque4';REN.mkdir(exist_ok=True)
+        REN=(_SIM_DIR if SIM else ROOT/'renovacion_bloque4');REN.mkdir(exist_ok=True)
         confirm(f'Se renovaran {len(PREVIOUS_GRANTS)} permisos operativos con el mismo alcance (vencian {PREVIOUS_EXPIRY}) hasta {NUEVO}.','RENOVAR_PERMISOS')
         for tag,row in sorted(PREVIOUS_GRANTS.items()):
             viejo=row['condition'];nueva=viejo.replace("timestamp('"+PREVIOUS_EXPIRY+"')","timestamp('"+NUEVO+"')")
             need(nueva!=viejo and nueva.count(NUEVO)==1 and nueva.replace(NUEVO,PREVIOUS_EXPIRY)==viejo,'Condicion IAM no renovable: '+tag)
             nrow={**row,'condition':nueva}
             (REN/('iam_intent_'+tag+'.json')).write_bytes(enc(nrow))
+            if SIM:
+                log('[SIMULACION] renovaria',tag,NUEVO);GRANTS.append(nrow);continue
             base_cmd={'project':['projects'],'bucket':['storage','buckets'],'account':['iam','service-accounts']}[row['kind']]
             if policy_has(row):gc(*base_cmd,'remove-iam-policy-binding',row['resource'],'--member=serviceAccount:'+row['sa'],'--role='+row['role'],'--condition='+viejo)
             if not policy_has(nrow):gc(*base_cmd,'add-iam-policy-binding',row['resource'],'--member=serviceAccount:'+row['sa'],'--role='+row['role'],'--condition='+nueva)
@@ -842,12 +846,34 @@ def finish_ml(rel,manifest,final,orf,osf,dp,regref,new):
     for t,n in COUNTS.items():x=bt.get_table(f'{P}.gold_analytics.{t}');need(x.num_rows==n and x.labels.get('version_gold')==versions[t],'Gold cambio durante ML')
     ML_FINAL=rr;log('ML_PUBLICADO_Y_RECONCILIADO_OK',count)
 
+class SimulacionTerminada(Exception):
+    pass
+SIM=os.environ.get('BVL_F8_SIMULAR','')=='1'
+if SIM:
+    import tempfile as _sim_tmp
+    _SIM_DIR=Path(_sim_tmp.mkdtemp(prefix='bvl_f8_simulacion_'))
+    _gc_real,_api_real=gc,api
+    _MUT={'add-iam-policy-binding','remove-iam-policy-binding','set-iam-policy','asymmetric-sign','execute','deploy','create','delete','update','cancel','cp','rm','mv','submit'}
+    def gc(*a):
+        s=[str(x) for x in a]
+        if any(t in _MUT for t in s):raise SimulacionTerminada('gcloud '+' '.join(s)[:300])
+        return _gc_real(*a)
+    def api(method,url,**kw):
+        if method!='GET':raise SimulacionTerminada(method+' '+url)
+        return _api_real(method,url,**kw)
+    def create(cl,u,raw,ctype='application/json'):raise SimulacionTerminada('crear '+u)
+    def save(n,d):
+        raw=d if isinstance(d,bytes) else enc(d);(_SIM_DIR/n).write_bytes(raw);return _SIM_DIR/n
+    def confirm(text,word):log('[SIMULACION] se pediria '+word+' | '+text)
+    log('MODO SIMULACION: sin escrituras GCS, IAM, KMS ni ejecuciones; evidencia local en',_SIM_DIR)
 if __name__=='__main__':
     try: main()
+    except SimulacionTerminada as s:
+        log('SIMULACION_OK_SIN_CAMBIOS | arranque, preflight, renovacion simulada y verificaciones completas | detenida antes de:',str(s));sys.exit(0)
     except Exception as e:
         log('DETENIDO_CON_EVIDENCIA_SIN_REENVIO:',str(e))
         traceback.print_exc()
-        if OUT.exists():
+        if OUT.exists() and not SIM:
             try:save('error_'+datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')+'.txt',traceback.format_exc().encode())
             except Exception:pass
         log('No repetir etapas ni eliminar claims. Las autorizaciones y permisos temporales tienen vencimiento. FASE 8 NO CERTIFICADA.')
