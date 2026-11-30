@@ -1,0 +1,63 @@
+"""Despliega la web BVL (React + backend.api) en Cloud Run: privada, sa-bvl-app, solo lectura.
+
+    python ops/web/desplegar_web.py <imagen@sha256:...>            # plan, sin cambios
+    python ops/web/desplegar_web.py <imagen@sha256:...> --aplicar  # crea o actualiza el servicio
+
+Nunca agrega allUsers (sin acceso publico). ENABLE_FINAL_GOLD_WRITE=false e ingesta deshabilitada.
+"""
+import argparse
+import json
+import re
+import time
+
+import google.auth
+import requests
+from google.auth.transport.requests import Request
+
+P, R = 'bvl-analytics-2026', 'southamerica-west1'
+SERVICIO = 'bvl-web'
+SA = 'sa-bvl-app@bvl-analytics-2026.iam.gserviceaccount.com'
+BASE = f'https://run.googleapis.com/v2/projects/{P}/locations/{R}/services'
+ENV = {'BVL_ENV': 'gcp', 'BVL_LECTURAS': 'bigquery', 'ENABLE_FINAL_GOLD_WRITE': 'false', 'BVL_PRECALENTAR': '0'}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('imagen')
+    ap.add_argument('--aplicar', action='store_true')
+    a = ap.parse_args()
+    assert re.fullmatch(r'southamerica-west1-docker\.pkg\.dev/bvl-analytics-2026/bvl-app-images/[a-z0-9-]+@sha256:[0-9a-f]{64}',
+                        a.imagen), 'Use la imagen del registro del proyecto fijada por digest'
+    cuerpo = {'ingress': 'INGRESS_TRAFFIC_ALL', 'labels': {'fase': 'f8', 'componente': 'web'},
+              'template': {'serviceAccount': SA, 'maxInstanceRequestConcurrency': 40, 'timeout': '120s',
+                           'scaling': {'minInstanceCount': 0, 'maxInstanceCount': 2},
+                           'containers': [{'image': a.imagen, 'ports': [{'containerPort': 8080}],
+                                           'env': [{'name': k, 'value': v} for k, v in ENV.items()],
+                                           'resources': {'limits': {'cpu': '1', 'memory': '1Gi'}}}]}}
+    print(json.dumps({'servicio': SERVICIO, 'cuenta': SA, 'imagen': a.imagen, 'env': ENV, 'publico': False}, indent=2))
+    if not a.aplicar:
+        print('PLAN (sin cambios). Use --aplicar.')
+        return
+    cred, _ = google.auth.default(scopes=['https://www.googleapis.com/auth/cloud-platform'])
+    cred.refresh(Request())
+    h = {'Authorization': 'Bearer ' + cred.token}
+    existe = requests.get(f'{BASE}/{SERVICIO}', headers=h, timeout=60).status_code == 200
+    r = (requests.patch(f'{BASE}/{SERVICIO}', headers=h, json=cuerpo, timeout=60) if existe
+         else requests.post(f'{BASE}?serviceId={SERVICIO}', headers=h, json=cuerpo, timeout=60))
+    print(r.status_code, r.text[:500])
+    r.raise_for_status()
+    op = r.json()['name']
+    for _ in range(60):
+        o = requests.get('https://run.googleapis.com/v2/' + op, headers=h, timeout=60).json()
+        if o.get('done'):
+            assert not o.get('error'), o.get('error')
+            break
+        time.sleep(5)
+    s = requests.get(f'{BASE}/{SERVICIO}', headers=h, timeout=60).json()
+    pol = requests.get(f'{BASE}/{SERVICIO}:getIamPolicy', headers=h, timeout=60).json()
+    assert not any('allUsers' in b.get('members', []) for b in pol.get('bindings', [])), 'Servicio publico'
+    print('WEB_DESPLEGADA', s.get('uri'), '| revision', s.get('latestReadyRevision', '').rsplit('/', 1)[-1])
+
+
+if __name__ == '__main__':
+    main()

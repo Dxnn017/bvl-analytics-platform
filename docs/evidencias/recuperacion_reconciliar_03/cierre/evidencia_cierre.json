@@ -1,0 +1,31 @@
+{
+  "recibos": {
+    "claim.json": {
+      "generation": "1796006918737611",
+      "sha256": "57a19ebe8c24bad259ffddd8e91b5d5e10cbb729726ea08ffe0274d25b1ce1ad",
+      "size": 322
+    },
+    "receipt.json": {
+      "generation": "1796009258430726",
+      "sha256": "f51ddec272c256f7f0c22d43615ccdbe75c0b30980e4cd2acca7e2cc8b9fc029",
+      "size": 4301
+    },
+    "recoveries/01/claim.json": {
+      "generation": "1796009252534232",
+      "sha256": "74ebc86ef420ecbbf0375f8d9a9ea57b791a29ab8091d76785c25150bd4644b4",
+      "size": 1885
+    },
+    "recoveries/01/receipt.json": {
+      "generation": "1796009258032912",
+      "sha256": "15ec14b1e04ebcd9f74fab520d68b8e4d160bba5717631c74f54836485e51b90",
+      "size": 7214
+    },
+    "recoveries/01/error.json": null
+  },
+  "conteos": {
+    "mercado_valor_diario": 83186,
+    "actividad_sab_diaria": 21911,
+    "empresa_trimestre": 5158
+  },
+  "total": 110255
+}
