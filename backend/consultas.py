@@ -77,6 +77,12 @@ class ConsultasLocal:
         m = self._csv(self.gold_actual(), L.MERCADO, ("fecha",))
         return m["fecha"].min(), m["fecha"].max()
 
+    def inicio_ultimas_sesiones(self, hasta, n):
+        """Fecha de la n-ésima sesión de negociación más reciente hasta `hasta` (None si no hay datos)."""
+        f = pd.to_datetime(self._csv(self.gold_actual(), L.MERCADO, ("fecha",))["fecha"]).dropna()
+        f = sorted(f[f <= pd.Timestamp(hasta)].unique())
+        return pd.Timestamp(f[-n]) if len(f) >= n else (pd.Timestamp(f[0]) if f else None)
+
     def nemonicos(self) -> list[str]:
         m = self._csv(self.gold_actual(), L.MERCADO, ("nemonico",))
         return sorted(m["nemonico"].dropna().unique().tolist())
@@ -206,6 +212,14 @@ class ConsultasBigQuery:
         if df.empty or pd.isna(df.loc[0, "fecha_max"]):
             return None, None
         return pd.Timestamp(df.loc[0, "fecha_min"]), pd.Timestamp(df.loc[0, "fecha_max"])
+
+    def inicio_ultimas_sesiones(self, hasta, n):
+        """Fecha de la n-ésima sesión de negociación más reciente hasta `hasta` (None si no hay datos)."""
+        df = self._q(f"SELECT MIN(fecha) AS f FROM (SELECT DISTINCT fecha FROM {self._t(L.MERCADO)} "
+                     "WHERE fecha <= @hasta ORDER BY fecha DESC LIMIT @n)", hasta=pd.Timestamp(hasta), n=int(n))
+        if "f" not in getattr(df, "columns", []) or not len(df) or pd.isna(df.loc[0, "f"]):
+            return None
+        return pd.Timestamp(df.loc[0, "f"])
 
     def nemonicos(self):
         hasta = self.rango_fechas()[1]

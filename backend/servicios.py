@@ -49,6 +49,9 @@ def _ahora():
     return datetime.now(timezone.utc).isoformat()
 
 
+# Sesiones mínimas de la ventana por defecto de Mercado (series, velas y volatilidad).
+MIN_SESIONES = 20
+
 def _fecha(v, nombre):
     if v in (None, ""):
         return None
@@ -305,7 +308,15 @@ class ServicioBackend:
         if hi is None or pd.isna(hi):
             return dict(disponible=False, mensaje="Gold mercado_valor_diario no tiene filas.")
         hasta = _fecha(hasta, "hasta") or pd.Timestamp(hi)
-        desde = _fecha(desde, "desde") or max(pd.Timestamp(lo), hasta - pd.to_timedelta(int(dias), unit="D"))
+        desde_pedido = _fecha(desde, "desde")
+        desde = desde_pedido or max(pd.Timestamp(lo), hasta - pd.to_timedelta(int(dias), unit="D"))
+        if desde_pedido is None:
+            # Gold puede tener huecos largos (p. ej. histórico hasta 2025-12-31 y un lote nuevo en 2026-11-27):
+            # sin rango explícito, la ventana cubre al menos MIN_SESIONES sesiones reales para que series y velas
+            # tengan historia, en vez de quedarse con un solo día.
+            inicio = self.consultas.inicio_ultimas_sesiones(hasta, MIN_SESIONES)
+            if inicio is not None and inicio < desde:
+                desde = inicio
         if desde > hasta:
             raise ErrorParametro("La fecha inicial es posterior a la final.")
         if isinstance(nemonicos, str):
