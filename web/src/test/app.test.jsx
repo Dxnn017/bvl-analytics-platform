@@ -166,6 +166,7 @@ describe("web", () => {
     expect(await screen.findByTestId("kpis-mercado")).toBeTruthy();
     expect(await screen.findByTestId("chip-bigquery")).toBeTruthy();
     expect(screen.getByTestId("chip-sin-ml")).toBeTruthy();
+    expect(screen.getByTestId("aviso-gold")).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "Predicciones" }));
     expect((await screen.findByTestId("sin-ml")).textContent).toContain("Aún no hay predicciones ML publicadas.");
     fireEvent.click(screen.getByRole("tab", { name: "Cargar datos" }));
@@ -285,6 +286,12 @@ describe("web", () => {
     const aviso = await screen.findByTestId("aviso-ml-local");
     expect(aviso.textContent).toContain("precisión ALTO 58 %");
     expect(aviso.textContent).toContain("hhi_mercado_fecha");
+    expect(aviso.textContent).toContain("no escriben en BigQuery");
+    // El aviso Gold es distinto del aviso ML y documenta el hueco de cobertura.
+    const gold = screen.getByTestId("aviso-gold");
+    expect(gold.textContent).toContain("certificación oficial");
+    expect(gold.textContent).toMatch(/31 dic.? 2025/i);
+    expect(gold).not.toBe(aviso);
     expect(screen.queryByTestId("chip-sintetico")).toBeNull();
   });
 

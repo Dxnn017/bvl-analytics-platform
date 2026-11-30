@@ -42,14 +42,28 @@ function SinML({ estado, ir }) {
   );
 }
 
+// Tramo sin sesiones en la fuente Gold: limitación de cobertura documentada (no se rellena).
+const HUECO_GOLD = ["2025-12-31", "2026-11-27"];
+
+function AvisoGold() {
+  return (
+    <Aviso tipo="warn" titulo="Datos Gold · certificación oficial pendiente">
+      <span data-testid="aviso-gold">Los indicadores de mercado vienen de <b>gold_analytics</b> (BigQuery) y quedan pendientes de
+        certificación oficial de Quality hasta completar el cierre Gold. Limitación de cobertura: no hay sesiones
+        entre el {ffecha(HUECO_GOLD[0])} y el {ffecha(HUECO_GOLD[1])}; ese tramo no se rellena.</span>
+    </Aviso>
+  );
+}
+
 function AvisoMLLocal({ m }) {
   const md = m.metricas?.modelo;
   return (
-    <Aviso tipo="info" titulo="Predicciones de evaluación del modelo · publicación oficial pendiente de certificación">
+    <Aviso tipo="info" titulo="Modelo RF · predicciones de evaluación (no son las predicciones oficiales)">
       <span data-testid="aviso-ml-local">Modelo <b>{m.modelo_version}</b> (run_id {m.run_id}) Random Forest entrenado con Spark MLlib sobre Gold real
         {" "}<b>{m.version_gold}</b> hasta el {ffecha(m.split)} y evaluado después de esa fecha
         {md && <>: precisión ALTO {Math.round(md.precision_alto * 100)} %, recall {Math.round(md.recall_alto * 100)} %, F1 {md.f1_alto.toFixed(2).replace(".", ",")} (baseline 0)</>}.
-        {" "}La publicación oficial en BigQuery (Dataproc Serverless + autorización de Quality) está pendiente de certificación.
+        {" "}Se muestran solo como evaluación y no escriben en BigQuery; se reemplazarán por las predicciones oficiales
+        {" "}(<b>gold_analytics.ml_predicciones_riesgo</b>) cuando Quality certifique su publicación.
         {m.features_excluidas?.length > 0 && <> Variables sin datos excluidas: {m.features_excluidas.join(", ")}.</>}</span>
     </Aviso>
   );
@@ -261,6 +275,7 @@ export default function App() {
         <AnimatePresence>{guia && <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
           <Guia vista={vista} ir={ir} visitadas={visitadas} /></motion.div>}</AnimatePresence>
 
+        {bigquery && <div style={{ marginTop: 10 }}><AvisoGold /></div>}
         {estado?.aviso && necesitaML && <div style={{ margin: "10px 0" }}><Aviso tipo="warn" titulo="Snapshot incoherente">{estado.aviso}</Aviso></div>}
         {necesitaML && error && <div style={{ marginTop: 16 }}><Aviso error={error} /></div>}
         {necesitaML && !error && !estado && <div className="grid g-kpi" style={{ marginTop: 16 }}>{[0, 1, 2, 3].map((i) => <Skeleton key={i} h={96} />)}</div>}

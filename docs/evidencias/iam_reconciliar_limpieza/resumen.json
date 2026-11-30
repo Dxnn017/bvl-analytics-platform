@@ -1,0 +1,21 @@
+{
+  "job": "bvl-f8-002-reconciliar",
+  "accion": "remove",
+  "binding_retirado": {
+    "role": "roles/run.invoker",
+    "members": [
+      "serviceAccount:sa-bvl-orchestrator@bvl-analytics-2026.iam.gserviceaccount.com"
+    ],
+    "condition": {
+      "expression": "request.time < timestamp('2026-11-30T06:00:00Z')",
+      "title": "F8Close002reconciliarRun"
+    }
+  },
+  "otros_bindings_conservados": [],
+  "etag_antes": "BwZhdW8Xo1Y=",
+  "etag_despues": "BwZheZ7x7rY=",
+  "verificado_utc": "2026-11-30T07:47:25+00:00",
+  "sha256_antes": "3354d04c2c082d7711acc5b4bb8efd90c28cf831f2e70eb93c5390e7dd61cd61",
+  "sha256_despues": "84ac615a7be0ca44f135e5032868c70dd67ab108d7bfd8e08255303d04c1c841",
+  "autorizado_por": "Quality (Liz), mensaje 2026-11-30"
+}
