@@ -98,8 +98,12 @@ def generar(origen: str) -> str:
     rep("==expected_bqa,'Autorizacion BigQuery distinta');verify_window(bqa)", "==expected_bqa,'Autorizacion BigQuery distinta')")
     rep("==expected_doc,'Entrada firmada distinta');verify_window(doc)", "==expected_doc,'Entrada firmada distinta')")
     rep("{x.name.rsplit('/',1)[-1] for x in glist(AUTH)}", "{x.name.rsplit('/',1)[-1] for x in glist(AUTH) if '/recovery/' not in x.name}")
+    rep("int(j.get('executionCount',0))==0 and int(j['template'].get('taskCount',1))==1,",
+        "int(j.get('executionCount',0))==1 and str((j.get('latestCreatedExecution') or {}).get('name','')).rsplit('/',1)[-1]=='bvl-f8-002-bigquery-s25tq'"
+        " and (j.get('latestCreatedExecution') or {}).get('completionStatus')=='EXECUTION_FAILED' and int(j['template'].get('taskCount',1))==1,")
     rep("need(not ex.get('executions') and not ex.get('nextPageToken'),'BigQuery ya ejecutado')",
-        "need(len(ex.get('executions',[]))==1 and int(ex['executions'][0].get('failedCount',0))==1,'Ejecucion BigQuery original inesperada')")
+        "need(len(ex.get('executions',[]))==1 and not ex.get('nextPageToken') and ex['executions'][0]['name'].rsplit('/',1)[-1]=='bvl-f8-002-bigquery-s25tq'"
+        " and int(ex['executions'][0].get('failedCount',0))==1 and int(ex['executions'][0].get('succeededCount',0))==0,'Ejecucion BigQuery original inesperada')")
     rep("        verify_window(doc);verify_window(bqa)\n        runjob('bigquery',jid)\n",
         "        # BigQuery cerrado por la recuperacion 02 (RECONCILE y VERIFY_COMMIT); no se ejecuta de nuevo.\n"
         "        rec02,rec02raw=obj(AUDIT+'recoveries/bigquery/02/receipt.json');rec02d=json.loads(rec02raw)\n"

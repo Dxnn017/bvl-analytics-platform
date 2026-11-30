@@ -189,3 +189,19 @@ def test_retirar_recovery02():
     assert len(out) == 1 and confirmados == ["RETIRAR_RECOVERY02"]
     assert estado["gs://bvl26-control-7f3a9c"] == [ajeno]
     assert "recovery02_permisos_retirados.json" in guardado
+
+
+def test_job_bigquery_original_con_una_ejecucion_fallida():
+    """Respuesta real de Cloud Run v2 (30/11): executionCount 1, s25tq EXECUTION_FAILED."""
+    assert "int(j.get('executionCount',0))==0 and int(j['template']" not in SCRIPT
+    linea = next(l for l in SCRIPT.splitlines() if "'Job BigQuery previo disti" in l)
+    m = re.search(r"int\(j\.get\('executionCount',0\)\)==1 and (.+?) and int\(j\['template'\]", linea)
+    assert m
+    real = {"executionCount": 1, "template": {"taskCount": 1},
+            "latestCreatedExecution": {"name": "bvl-f8-002-bigquery-s25tq", "completionStatus": "EXECUTION_FAILED"}}
+    assert eval(m.group(1), {"j": real, "str": str}) is True
+    otra = copy.deepcopy(real)
+    otra["latestCreatedExecution"]["completionStatus"] = "EXECUTION_SUCCEEDED"
+    assert eval(m.group(1), {"j": otra, "str": str}) is False
+    ex = next(l for l in SCRIPT.splitlines() if "'Ejecucion BigQuery original inesperada'" in l)
+    assert "bvl-f8-002-bigquery-s25tq" in ex and "succeededCount" in ex

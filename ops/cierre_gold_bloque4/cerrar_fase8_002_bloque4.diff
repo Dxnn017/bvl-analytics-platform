@@ -1,5 +1,5 @@
 --- C:\Users\LENOVO~1\AppData\Local\Temp/claude/2086e94a84e18557/d5798d6a-3986-4b63-99bf-d9def8bc67fe/scratchpad/scripts_liz/cerrar_fase8_002_recuperacion.py	2026-11-29 18:00:18.000000000 -0500
-+++ ops/cierre_gold_bloque4/cerrar_fase8_002_bloque4.py	2026-11-29 20:42:02.640467900 -0500
++++ ops/cierre_gold_bloque4/cerrar_fase8_002_bloque4.py	2026-11-29 20:51:39.976040600 -0500
 @@ -288,6 +288,8 @@
  SOURCES = {'src/auditoria/silver/auditoria_claves_silver.py': '54f989710048d9f8006ef96b21ea049f4356ff9cf0a4cc4d64041fa965713def', 'src/auditoria/silver/auditoria_cobertura_temporal.py': 'd23f0a26550d301ef0555ec273d91a938aa9213b23c5b79ad819375c35b9505d', 'src/
  CONTRACT_SHA = '3e984da7684e08e3d2c825933cb4d7e02e8f6a1dbadcf367c5749093c380d340'
@@ -190,7 +190,7 @@
 -        need(t['serviceAccount']==BQSA and int(t.get('maxRetries',0))==0 and len(t['containers'])==1 and c['image']==GOLD_IMAGE and c['command']==['python'] and c['args']==['-c',BOOT,'bigquery'] and {x['name']:json.loads(x['value']) if x['name'].endswith('_RE
 -        ex=api('GET',RH+'/'+JROOT+'/'+jid+'/executions');need(not ex.get('executions') and not ex.get('nextPageToken'),'BigQuery ya ejecutado')
 +        need(t['serviceAccount']==BQSA and int(t.get('maxRetries',0))==0 and len(t['containers'])==1 and c['image']==GOLD_IMAGE and c['command']==['python'] and c['args']==['-c',BOOT_002,'bigquery'] and {x['name']:json.loads(x['value']) if x['name'].endswith(
-+        ex=api('GET',RH+'/'+JROOT+'/'+jid+'/executions');need(len(ex.get('executions',[]))==1 and int(ex['executions'][0].get('failedCount',0))==1,'Ejecucion BigQuery original inesperada')
++        ex=api('GET',RH+'/'+JROOT+'/'+jid+'/executions');need(len(ex.get('executions',[]))==1 and not ex.get('nextPageToken') and ex['executions'][0]['name'].rsplit('/',1)[-1]=='bvl-f8-002-bigquery-s25tq' and int(ex['executions'][0].get('failedCount',0))==1 a
          log('CHECKPOINT_002_VERIFICADO | reutilizando Job, Workflow, firmas y 101 Parquet')
 -        confirm('Se ejecutaran BigQuery, publicacion Gold y dos batches ML con autorizaciones separadas. Permisos temporales limitados. Puede consumir credito GCP. Se conservara el claim.','CERRAR_F8')
 -        verify_window(doc);verify_window(bqa)
