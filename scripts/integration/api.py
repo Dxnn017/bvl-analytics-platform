@@ -23,8 +23,24 @@ from scripts.integration import lectura as L
 from scripts.processing.etiqueta import CLASES, HORIZON, UMBRAL_ALTO, UMBRAL_MEDIO
 
 DIST = Path(__file__).resolve().parents[2] / "web" / "dist"
-TTL_BIGQUERY = 300
+TTL_BIGQUERY = int(os.getenv("BVL_CACHE_TTL", "300"))   # Gold/ML oficiales cambian solo al publicar
 VENTANA_ALERTAS = 60
+MIN_CORTES = 30   # ventanas por defecto: al menos N cortes publicados (Gold tiene un hueco 2025-12-31 → 2026-11-27)
+
+
+def _huecos_mercado(fechas, desde, hasta, minimo=10):
+    """Tramos sin ninguna sesión publicada (cortes consecutivos a más de `minimo` días) que cruzan [desde, hasta]."""
+    f = sorted(pd.Timestamp(x) for x in fechas)
+    return [(a, b) for a, b in zip(f, f[1:]) if (b - a).days > minimo and b > pd.Timestamp(desde) and a < pd.Timestamp(hasta)]
+
+
+def _desde_cortes(fechas, hasta, dias, n=MIN_CORTES):
+    """Inicio por defecto: `dias` antes de `hasta`, ampliado hasta cubrir los últimos `n` cortes ≤ hasta."""
+    base = pd.Timestamp(hasta) - timedelta(days=dias)
+    previas = [pd.Timestamp(x) for x in fechas if pd.Timestamp(x) <= pd.Timestamp(hasta)]
+    if previas:
+        base = min(base, sorted(previas, reverse=True)[min(n, len(previas)) - 1])
+    return base
 
 
 class ErrorParametro(ValueError):
@@ -200,7 +216,7 @@ class Servicio:
         fecha = _fecha(q, "fecha", pd.Timestamp(fechas[0]))
         r = f.resumen_corte(version, h, fecha)
         p = r["pred"].assign(clase=lambda d: d["clase_predicha"].map(_etiqueta))
-        desde = fecha - timedelta(days=45)
+        desde = _desde_cortes(fechas, fecha, 45)
         conteo = f.conteo_por_corte(version, h, desde, fecha)
         return dict(fechas=fechas, fecha=fecha, evaluados=r["evaluados"], alto=r["alto"],
                     proporcion_alto=r["proporcion_alto"], hhi=r["hhi"], motivo_hhi=r["motivo_hhi"],
@@ -225,12 +241,13 @@ class Servicio:
             raise L.ErrorFuente(f"{nem} no tiene filas en mercado_valor_diario para el origen seleccionado.")
         tope = max(hi, pd.Timestamp(fechas[0])) if fechas else hi
         hasta = _fecha(q, "hasta", pd.Timestamp(fechas[0]) if fechas else hi)
-        desde = _fecha(q, "desde", hasta - timedelta(days=75))
+        desde = _fecha(q, "desde", _desde_cortes(fechas, hasta, 75, 40) if fechas else hasta - timedelta(days=75))
         if desde > hasta:
             raise ErrorParametro("La fecha inicial es posterior a la final. Ajusta el intervalo.")
         s = f.serie_valor(nem, desde, hasta, version, h)
         s = s.assign(clase=s["clase_predicha"].map(_etiqueta))
-        sin = L.dias_sin_cotizacion(s, desde, hasta)
+        huecos = _huecos_mercado(fechas, desde, hasta)
+        sin = [d for d in L.dias_sin_cotizacion(s, desde, hasta) if not any(a < d < z for a, z in huecos)]
         pr = s[s["con_prediccion"]]
         altos = pr[pr["clase_predicha"].eq(2)]
         completos = altos[altos["fecha"] + timedelta(days=HORIZON) <= hi]
@@ -239,7 +256,7 @@ class Servicio:
                 "clase_predicha", "score_riesgo", "frecuencia_cotizacion_20d", "volatilidad_20d_pct",
                 "en_mercado", "con_prediccion"]
         return dict(nemonico=nem, desde=desde, hasta=hasta, rango=dict(min=lo, max=tope, mercado_max=hi),
-                    filas=s[cols], sin_cotizacion=sin, monedas=s["moneda_referencia"].dropna().unique().tolist(),
+                    filas=s[cols], sin_cotizacion=sin, huecos_mercado=[dict(desde=a, hasta=z) for a, z in huecos], monedas=s["moneda_referencia"].dropna().unique().tolist(),
                     foco=cand["fecha"].iloc[-1] if len(cand) else None, foco_completo=bool(len(completos)),
                     integridad=dict(filas=len(s), duplicados=int(s.duplicated(["nemonico", "fecha"]).sum()),
                                     con_prediccion=len(pr), sin_mercado=int((~s["en_mercado"]).sum())))
@@ -252,7 +269,7 @@ class Servicio:
             return dict(filas=[], metricas=L.metricas_alto(pd.DataFrame(columns=["evaluable"])), fechas=[])
         hasta = _fecha(q, "hasta", pd.Timestamp(fechas[0]))
         # Por defecto, los últimos 60 días de cortes (con un año de predicciones reales, todo el historial pesa varios MB).
-        desde = _fecha(q, "desde", max(pd.Timestamp(fechas[-1]), hasta - timedelta(days=VENTANA_ALERTAS)))
+        desde = _fecha(q, "desde", max(pd.Timestamp(fechas[-1]), _desde_cortes(fechas, hasta, VENTANA_ALERTAS, 40)))
         if desde > hasta:
             raise ErrorParametro("La fecha inicial es posterior a la final. Ajusta el periodo.")
         nem = q.get("nemonico") or None

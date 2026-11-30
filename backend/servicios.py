@@ -286,14 +286,24 @@ class ServicioBackend:
         clave = ("indicadores", desde, hasta, str(nemonicos), run_id, int(dias), moneda)
         return self._cacheado(clave, lambda: limpiar(self._indicadores_mercado(desde, hasta, nemonicos, run_id, dias, moneda)))
 
+    def anio_defecto(self) -> int | None:
+        """Año con historia suficiente para la analítica: el del inicio de las últimas 60 sesiones Gold."""
+        def calc():
+            _, hi = self.consultas.rango_fechas()
+            if hi is None or pd.isna(hi):
+                return None
+            ini = self.consultas.inicio_ultimas_sesiones(pd.Timestamp(hi), 60)
+            return int((ini if ini is not None else pd.Timestamp(hi)).year)
+        return self._cacheado(("anio_defecto",), calc)
+
     def precalentar(self) -> dict:
         """Deja en caché lo que la web pide al abrir (Mercado 90 días y la analítica del último año)."""
         hechos = {}
         try:
             self.indicadores_mercado(dias=90)
+            self.indicadores_mercado(dias=1)      # rango que pide Analítica al abrir
             hechos["mercado"] = True
-            _, hi = self.consultas.rango_fechas()
-            anio = pd.Timestamp(hi).year
+            anio = self.anio_defecto()
             for tema in ("mercado", "sab", "empresas"):
                 self.analitica(tema, f"{anio}-01-01", f"{anio}-12-31")
                 hechos[tema] = anio
@@ -339,7 +349,7 @@ class ServicioBackend:
             else dict(disponible=False, por_valor=[], cambios=[], valores_cambiados=[])
         if comp.get("disponible"):
             comp["sin_cambio"] = sum(1 for r in comp["por_valor"] if not r["cambio"])
-        return dict(disponible=True, periodo=dict(desde=desde, hasta=hasta, gold_min=lo, gold_max=hi),
+        return dict(disponible=True, periodo=dict(desde=desde, hasta=hasta, gold_min=lo, gold_max=hi, anio_defecto=self.anio_defecto()),
                     moneda=moneda, monedas_disponibles=monedas,
                     fuente=self.consultas.backend, kpis=I.kpis(serie), serie=_registros(serie), sab=sab_out,
                     comparacion=dict(comp, **info), criterios=[
@@ -349,9 +359,10 @@ class ServicioBackend:
                         "HHI solo con cobertura SAB COMPLETA, trazable y único por fecha."])
 
     # --------------------------------------------------------------- analítica
-    def _cacheado(self, clave, fn, ttl=600):
+    def _cacheado(self, clave, fn, ttl=None):
         """Las tablas Gold cambian solo con una publicación: se cachean 10 min por periodo."""
         cache = self.__dict__.setdefault("_cache_analitica", {})
+        ttl = ttl or int(os.getenv("BVL_CACHE_TTL", "600"))
         hit = cache.get(clave)
         if hit and (datetime.now(timezone.utc) - hit[0]).total_seconds() < ttl:
             return hit[1]
@@ -419,6 +430,9 @@ class ServicioBackend:
     def metricas(self, run_id=None, modelo_version=None) -> dict:
         if run_id:
             _run_id(run_id)
+        return self._cacheado(("metricas", run_id, modelo_version), lambda: self._metricas(run_id, modelo_version))
+
+    def _metricas(self, run_id=None, modelo_version=None) -> dict:
         corr = self.consultas.corridas(run_id=run_id or None, version=modelo_version or None, n=20)
         if corr.empty:
             return dict(disponible=False, corridas=[], mensaje="No hay corridas ML registradas para el filtro.")

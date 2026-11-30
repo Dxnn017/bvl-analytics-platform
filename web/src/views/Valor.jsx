@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Activity, ArrowRight, ChevronDown, ShieldCheck } from "lucide-react";
 import {
-  Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import { useApi } from "../api";
 import { CLASE, ffecha, fnum, fsigno, ts } from "../format";
@@ -84,7 +84,9 @@ export default function Valor({ base, rev, ir, nav, setNav }) {
   const graf = useMemo(() => {
     if (!data) return null;
     const filas = data.filas.map((r) => ({ ...r, t: ts(r.fecha) }));
-    const huecos = data.sin_cotizacion.map((f) => ({ t: ts(f), hueco: true }));
+    // Días hábiles sin cierre del valor + un corte por cada tramo sin sesiones en Gold (la línea no cruza el hueco).
+    const huecos = [...data.sin_cotizacion.map((f) => ({ t: ts(f), hueco: true })),
+      ...(data.huecos_mercado ?? []).map((h) => ({ t: (ts(h.desde) + ts(h.hasta)) / 2, hueco: true }))];
     const todo = [...filas, ...huecos].sort((a, b) => a.t - b.t);
     const pr = filas.filter((r) => r.con_prediccion);
     const obs = filas.filter((r) => r.en_mercado && r.precio_cierre != null);
@@ -139,12 +141,14 @@ export default function Valor({ base, rev, ir, nav, setNav }) {
               {["Precio","Riesgo","Monto","Volatilidad","Frecuencia"].map(i=><button key={i} aria-pressed={indicador===i} onClick={()=>cambiarIndicador(i)}>{i}</button>)}
             </div>
             <motion.div key={indicador} className="lienzo" initial={reducir ? false : {opacity:0,y:8}} animate={{opacity:1,y:0}} transition={{duration:.25}}>
-              {indicador==="Precio" && <GraficoBase data={graf.todo} alto={300} titulo={`Precio de cierre · ${moneda}`} sub="Solo cierres observados. Las líneas punteadas marcan días hábiles sin cotización; la línea no los cruza.">
+              {indicador==="Precio" && <GraficoBase data={graf.todo} alto={300} titulo={`Precio de cierre · ${moneda}`} sub="Solo cierres observados. Las líneas punteadas marcan días hábiles sin cotización del valor y el área sombreada, el tramo sin sesiones en Gold; la línea no los cruza.">
               <defs><linearGradient id="relleno-precio" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={T.price} stopOpacity={.38}/><stop offset="100%" stopColor={T.price} stopOpacity={.02}/></linearGradient></defs>
               <CartesianGrid stroke={T.grid} vertical={false} />
               {ejeX(T, data.desde, data.hasta)}
               <YAxis width={ANCHO_Y} domain={["auto", "auto"]} tickFormatter={(v) => fnum(v, Math.abs(v) < 10 ? 2 : 0)} tickLine={false} axisLine={false} />
               {data.sin_cotizacion.map((f) => <ReferenceLine key={f} x={ts(f)} stroke={T.gap} strokeDasharray="2 4" />)}
+              {(data.huecos_mercado ?? []).map((h) => <ReferenceArea key={h.desde} x1={ts(h.desde)} x2={ts(h.hasta)} fill={T.gap} fillOpacity={0.12} stroke="none" ifOverflow="hidden"
+                label={{ value: `Sin sesiones en Gold (${ffecha(h.desde, { corta: true })} → ${ffecha(h.hasta, { corta: true })})`, position: "insideTop", fill: T.muted, fontSize: 11 }} />)}
               <Tooltip cursor={cursorDe(T)} content={({ active, payload }) => {
                 const p = payload?.[0]?.payload;
                 if (!active || !p) return null;

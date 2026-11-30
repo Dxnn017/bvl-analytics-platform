@@ -475,7 +475,8 @@ export default function Analitica({ rev }) {
   const max = rango.data?.periodo?.gold_max, min = rango.data?.periodo?.gold_min;
   const anios = max && min ? Array.from({ length: Number(max.slice(0, 4)) - Number(min.slice(0, 4)) + 1 }, (_, i) => String(Number(max.slice(0, 4)) - i)) : [];
   const [periodo, setPeriodo] = useState(null);
-  const elegido = periodo ?? anios[0] ?? "todo";
+  const defecto = rango.data?.periodo?.anio_defecto ? String(rango.data.periodo.anio_defecto) : anios[0];
+  const elegido = periodo ?? defecto ?? "todo";
   const params = elegido === "todo" ? {} : { desde: `${elegido}-01-01`, hasta: `${elegido}-12-31` };
   const tema = seccion === "riesgo" ? "mercado" : seccion;
   const listo = !!max || !!rango.error;

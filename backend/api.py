@@ -174,6 +174,14 @@ def crear_app(servicio: S.ServicioBackend | None = None, vistas: W.Servicio | No
 app = crear_app()
 
 
+@app.on_event("startup")
+def _arranque():
+    """Precarga al arrancar, tanto con `uvicorn backend.api:app` (Cloud Run) como con `python -m backend.api`."""
+    if os.getenv("BVL_PRECALENTAR", "1") != "0":
+        import threading
+        threading.Thread(target=_precalentar, daemon=True).start()
+
+
 def main():
     p = argparse.ArgumentParser(description="Backend BVL (FastAPI)")
     p.add_argument("--host", default="127.0.0.1")
@@ -182,23 +190,39 @@ def main():
     import threading
     import uvicorn
     print(f"BVL backend · BVL_ENV={os.getenv('BVL_ENV', 'local')} · web http://{a.host}:{a.port} · docs /docs")
-    if os.getenv("BVL_PRECALENTAR", "1") != "0":
-        threading.Thread(target=_precalentar, daemon=True).start()
     uvicorn.run(app, host=a.host, port=a.port, log_level="info")
 
 
 def _precalentar():
-    """Precarga en segundo plano lo que la web pide al abrir, para que la demo responda al instante."""
+    """Precarga en segundo plano lo que la web pide al abrir (Gold y ML oficiales), en paralelo."""
+    from concurrent.futures import ThreadPoolExecutor
     try:
         s = app.state.servicio()
         if not s.cfg.lee_bigquery:
             return
-        hechos = s.precalentar()
-        W.responder(app.state.vistas(), "estado", {})
-        print(f"BVL backend · caché precargada: {hechos}", flush=True)
+        vistas = app.state.vistas()
+
+        def ml():
+            _, est = W.responder(vistas, "estado", {})
+            v = est.get("version_defecto") or (est.get("versiones") or [None])[0]
+            if not est.get("ml_disponible") or not v:
+                return "sin ML"
+            base = {"version": v, "horizonte": "5"}
+            _, f = W.responder(vistas, "fechas", base)
+            ultima = max(f.get("fechas") or [None], key=lambda x: x or "") if isinstance(f, dict) else None
+            for n, q in (("nemonicos", base), ("resumen", {**base, "fecha": ultima} if ultima else base), ("alertas", base),
+                         ("desempeno", base), ("corridas", {"n": "10"}), ("corridas", {"n": "5"})):
+                W.responder(vistas, n, q)
+            if ultima:
+                W.responder(vistas, "empresas", {"fecha": ultima})
+            s.metricas()
+            return v
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            gold, modelo = pool.submit(s.precalentar), pool.submit(ml)
+            print(f"BVL backend · caché precargada: gold={gold.result()} ml={modelo.result()}", flush=True)
     except Exception as exc:  # noqa: BLE001
         print(f"BVL backend · precarga omitida: {exc}", flush=True)
-
 
 if __name__ == "__main__":
     main()

@@ -20,7 +20,7 @@ P, R = 'bvl-analytics-2026', 'southamerica-west1'
 SERVICIO = 'bvl-web'
 SA = 'sa-bvl-app@bvl-analytics-2026.iam.gserviceaccount.com'
 BASE = f'https://run.googleapis.com/v2/projects/{P}/locations/{R}/services'
-ENV = {'BVL_ENV': 'gcp', 'BVL_LECTURAS': 'bigquery', 'ENABLE_FINAL_GOLD_WRITE': 'false', 'BVL_PRECALENTAR': '0', 'BVL_INGESTA_DESHABILITADA': '1', 'BVL_ML_LOCAL': '/app/ml_web'}
+ENV = {'BVL_ENV': 'gcp', 'BVL_LECTURAS': 'bigquery', 'ENABLE_FINAL_GOLD_WRITE': 'false', 'BVL_PRECALENTAR': '1', 'BVL_CACHE_TTL': '21600', 'BVL_INGESTA_DESHABILITADA': '1', 'BVL_ML_LOCAL': '/app/ml_web'}
 
 
 def ml_publicado():
@@ -53,7 +53,7 @@ def main():
                            'scaling': {'minInstanceCount': 0, 'maxInstanceCount': 2},
                            'containers': [{'image': a.imagen, 'ports': [{'containerPort': 8080}],
                                            'env': [{'name': k, 'value': v} for k, v in env.items()],
-                                           'resources': {'limits': {'cpu': '1', 'memory': '1Gi'}}}]}}
+                                           'resources': {'limits': {'cpu': '1', 'memory': '1Gi'}, 'startupCpuBoost': True}}]}}
     print(json.dumps({'servicio': SERVICIO, 'cuenta': SA, 'imagen': a.imagen, 'env': env, 'publico': a.publico}, indent=2))
     if not a.aplicar:
         print('PLAN (sin cambios). Use --aplicar.')
