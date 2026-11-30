@@ -115,9 +115,13 @@ def vencimiento(expr):
     m=re.findall(r"request\.time < timestamp\('([^']+)'\)",expr);need(len(m)>=1,'Condicion sin vencimiento');return min(m)
 
 _PERMISOS={}
+def url_rol(role):
+    """IAM REST v1 (solo lectura): predefinidos roles/<id>; personalizados projects/<P>/roles/<id>. Sin --project."""
+    need(re.fullmatch(r'roles/[A-Za-z0-9_.]+',role) is not None or re.fullmatch(r'projects/'+P+r'/roles/[A-Za-z0-9_.]+',role) is not None,'Rol no reconocido: '+role)
+    return 'https://iam.googleapis.com/v1/'+role
 def permisos_rol(role):
     if role not in _PERMISOS:
-        d=json.loads(gc('iam','roles','describe',role,'--format=json'));need(not d.get('deleted'),'Rol no disponible '+role)
+        d=api('GET',url_rol(role));need(d.get('name')==role and not d.get('deleted'),'Rol no disponible '+role)
         _PERMISOS[role]=set(d.get('includedPermissions',[]))
     return _PERMISOS[role]
 def cubre(row,uri):

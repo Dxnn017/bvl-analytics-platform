@@ -1,7 +1,7 @@
 {
-  "generado_utc": "2026-11-30T08:08:14Z",
+  "generado_utc": "2026-11-30T08:50:45Z",
   "script": "ops/cierre_gold_bloque5/reanudar_fase8_002_persistir.py",
-  "script_sha256": "250ca19ece96e9edb2169aca92e1c0bdb09291cbb542f38dd3c28576a811c4f1",
+  "script_sha256": "14ead4ceb01641e30cc37d596d8774c193426849aa6351a1e260cc28742f2a10",
   "resultado": "CHECKPOINT_REAL_VERIFICADO",
   "estado": {
     "persistir": "PENDIENTE",
@@ -144,9 +144,9 @@
   "vista_previa_sin_firma": {
     "autorizacion_operativa_persistir": {
       "ruta": "gs://bvl26-control-7f3a9c/authorizations/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/cierre_productivo/recovery/persistir-04/bigquery_authorization_renovada.json",
-      "sha256": "d27ea157be58fbe423ea1247b76049c4014fdcc5defe5f604329dc44bea879a4",
-      "not_before_utc": "2026-11-30T08:08:09Z",
-      "expires_at_utc": "2026-11-30T09:38:14Z",
+      "sha256": "78d1a0e6233855a076f8c21e4cea7426a3a96e56627bfb17d18415cfdfa4b937",
+      "not_before_utc": "2026-11-30T08:50:40Z",
+      "expires_at_utc": "2026-11-30T10:20:45Z",
       "authorization_id": "gold-t22-20261129T220000Z-bigquery-persistir-04",
       "diferencias_con_original": [
         "authorization_id",
@@ -169,9 +169,9 @@
       "insertions": 56,
       "updates": 0,
       "deletions": 0,
-      "reconciliation_sha256": "d34c9318f8fda6067afe69b5cccb46b34fd4ccf17e7d5f66d0973fd2ba444f56",
-      "not_before_utc": "2026-11-30T08:08:11Z",
-      "expires_at_utc": "2026-11-30T08:48:16Z",
+      "reconciliation_sha256": "5f8ab6b73b3eacbe059d58df68ec4d10cd52b8bff136a709c3d9c6f25c182f7e",
+      "not_before_utc": "2026-11-30T08:50:42Z",
+      "expires_at_utc": "2026-11-30T09:30:47Z",
       "supplement_sha256": "6651769ade73a3c4c9aefd23dcc0ceddc96f90a299da52d6158b307e6e4d3f7a"
     }
   },
@@ -344,6 +344,124 @@
         "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/remote_jobs/persistir/receipt.json"
       }
     ]
+  },
+  "roles_verificados_iam_rest": {
+    "roles/storage.objectViewer": {
+      "leido": true,
+      "permisos": 8,
+      "relevantes": [
+        "storage.objects.get",
+        "storage.objects.list"
+      ]
+    },
+    "roles/storage.objectCreator": {
+      "leido": true,
+      "permisos": 10,
+      "relevantes": [
+        "storage.objects.create"
+      ]
+    },
+    "roles/storage.objectAdmin": {
+      "leido": true,
+      "permisos": 32,
+      "relevantes": [
+        "storage.objects.create",
+        "storage.objects.delete",
+        "storage.objects.get",
+        "storage.objects.list"
+      ]
+    },
+    "roles/storage.objectUser": {
+      "leido": true,
+      "permisos": 28,
+      "relevantes": [
+        "storage.objects.create",
+        "storage.objects.delete",
+        "storage.objects.get",
+        "storage.objects.list"
+      ]
+    },
+    "roles/storage.legacyObjectReader": {
+      "leido": true,
+      "permisos": 1,
+      "relevantes": [
+        "storage.objects.get"
+      ]
+    },
+    "roles/storage.legacyBucketReader": {
+      "leido": true,
+      "permisos": 7,
+      "relevantes": [
+        "storage.objects.list"
+      ]
+    },
+    "roles/bigquery.dataViewer": {
+      "leido": true,
+      "permisos": 27,
+      "relevantes": [
+        "bigquery.tables.get"
+      ]
+    },
+    "roles/bigquery.readSessionUser": {
+      "leido": true,
+      "permisos": 5,
+      "relevantes": []
+    },
+    "roles/run.viewer": {
+      "leido": true,
+      "permisos": 50,
+      "relevantes": [
+        "run.executions.get"
+      ]
+    },
+    "roles/run.invoker": {
+      "leido": true,
+      "permisos": 3,
+      "relevantes": []
+    },
+    "roles/dataproc.worker": {
+      "leido": true,
+      "permisos": 61,
+      "relevantes": [
+        "storage.objects.create",
+        "storage.objects.delete",
+        "storage.objects.get",
+        "storage.objects.list"
+      ]
+    },
+    "roles/iam.serviceAccountUser": {
+      "leido": true,
+      "permisos": 5,
+      "relevantes": []
+    },
+    "projects/bvl-analytics-2026/roles/bvlBqFinalWriter": {
+      "leido": false,
+      "motivo": "GET https://iam.googleapis.com/v1/projects/bvl-analytics-2026/roles/bvlBqFinalWriter: HTTP 403: {\n  \"error\": {\n    \"code\": 403,\n    \"message\": \"You don't have p"
+    },
+    "projects/bvl-analytics-2026/roles/bvlBqStagingWriter": {
+      "leido": false,
+      "motivo": "GET https://iam.googleapis.com/v1/projects/bvl-analytics-2026/roles/bvlBqStagingWriter: HTTP 403: {\n  \"error\": {\n    \"code\": 403,\n    \"message\": \"You don't have"
+    },
+    "projects/bvl-analytics-2026/roles/bvlBqJobSubmitter": {
+      "leido": false,
+      "motivo": "GET https://iam.googleapis.com/v1/projects/bvl-analytics-2026/roles/bvlBqJobSubmitter: HTTP 403: {\n  \"error\": {\n    \"code\": 403,\n    \"message\": \"You don't have "
+    },
+    "projects/bvl-analytics-2026/roles/bvlBqLockReleaser": {
+      "leido": false,
+      "motivo": "GET https://iam.googleapis.com/v1/projects/bvl-analytics-2026/roles/bvlBqLockReleaser: HTTP 403: {\n  \"error\": {\n    \"code\": 403,\n    \"message\": \"You don't have "
+    },
+    "projects/bvl-analytics-2026/roles/bvlBqFinalDataReader": {
+      "leido": false,
+      "motivo": "GET https://iam.googleapis.com/v1/projects/bvl-analytics-2026/roles/bvlBqFinalDataReader: HTTP 403: {\n  \"error\": {\n    \"code\": 403,\n    \"message\": \"You don't ha"
+    },
+    "projects/bvl-analytics-2026/roles/bvlBqFinalJobReader": {
+      "leido": false,
+      "motivo": "GET https://iam.googleapis.com/v1/projects/bvl-analytics-2026/roles/bvlBqFinalJobReader: HTTP 403: {\n  \"error\": {\n    \"code\": 403,\n    \"message\": \"You don't hav"
+    },
+    "projects/bvl-analytics-2026/roles/bvlBqFinalMetadataReader": {
+      "leido": false,
+      "motivo": "GET https://iam.googleapis.com/v1/projects/bvl-analytics-2026/roles/bvlBqFinalMetadataReader: HTTP 403: {\n  \"error\": {\n    \"code\": 403,\n    \"message\": \"You don'"
+    }
   },
   "no_cubierto_aqui": [
     "PEM local y renovacion_bloque4 (filas IAM reales)",

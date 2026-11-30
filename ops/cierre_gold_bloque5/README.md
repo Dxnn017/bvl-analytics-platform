@@ -87,6 +87,8 @@ El script lee los 16 permisos reales de `renovacion_bloque4/`, todos vencidos a 
 - **ML:** `finish_ml` concede sus propios permisos temporales al iniciar ML y los retira al final, igual que en el Bloque 4.
 - **Al cerrar:** se retiran los permisos de Recovery 02 (`retirar_recovery02`) y todos los renovados (`revoke`).
 
+Los permisos de cada rol se leen por la API REST de IAM (`GET https://iam.googleapis.com/v1/<rol>`), no con `gcloud iam roles describe`. El helper `gc()` agrega `--project` a todo, y gcloud lo rechaza con los roles predefinidos `roles/...`; ese fue el fallo de la simulación de Quality de las 08:38Z. Ahora `url_rol()` acepta solo `roles/<id>` y `projects/bvl-analytics-2026/roles/<id>`.
+
 Antes de renovar nada, el script comprueba que los 9 permisos renovados alcanzan cada objeto que persistir y liberar van a leer, crear o borrar. Si alguno queda fuera, se detiene y lo lista en `inventario_permisos.json`.
 
 ## Evidencia

@@ -181,6 +181,35 @@ def test_cubre(modulo):
     assert ns["cubre"](eq, "gs://bvl26-control-7f3a9c/locks/a.json") and not ns["cubre"](eq, "gs://bvl26-control-7f3a9c/locks/b.json")
 
 
+def test_permisos_rol_por_iam_rest_sin_project(modulo):
+    """Regresion: `gcloud --project=... iam roles describe roles/...` falla con roles predefinidos (simulacion 08:38Z)."""
+    ns = modulo()
+    llamadas = []
+
+    def api(method, url, **kw):
+        llamadas.append((method, url))
+        return {"name": url.split("/v1/", 1)[1], "includedPermissions": ["storage.objects.get"]}
+    ns["api"] = api
+    ns["gc"] = lambda *a: pytest.fail("permisos_rol no debe usar gcloud: " + " ".join(a))
+    assert ns["permisos_rol"]("roles/storage.objectViewer") == {"storage.objects.get"}
+    assert ns["permisos_rol"]("projects/bvl-analytics-2026/roles/bvlBqLockReleaser") == {"storage.objects.get"}
+    ns["permisos_rol"]("roles/storage.objectViewer")  # cache
+    assert llamadas == [("GET", "https://iam.googleapis.com/v1/roles/storage.objectViewer"),
+                        ("GET", "https://iam.googleapis.com/v1/projects/bvl-analytics-2026/roles/bvlBqLockReleaser")]
+    for malo in ("storage.objectViewer", "projects/otro/roles/x", "roles/../x", "organizations/1/roles/x"):
+        with pytest.raises(RuntimeError, match="Rol no reconocido"):
+            ns["url_rol"](malo)
+    ns["api"] = lambda m, u, **k: {"name": "roles/otro", "includedPermissions": []}
+    with pytest.raises(RuntimeError, match="Rol no disponible"):
+        ns["permisos_rol"]("roles/storage.objectCreator")
+
+
+def test_ningun_iam_roles_describe_con_gcloud():
+    assert "'iam','roles','describe'" not in fuente(SCRIPT, "permisos_rol")
+    main = fuente(SCRIPT, "main")
+    assert "'iam','roles','describe'" not in main
+
+
 def test_inventario_detiene_si_lo_renovado_no_alcanza(modulo, tmp_path):
     ns = modulo(simular=True)
     ns["EXPIRY"] = "2026-11-30T16:00:00Z"

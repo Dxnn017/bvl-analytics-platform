@@ -67,6 +67,30 @@ def main():
     informe_previsto = {**rec, 'authorization_sha256': m.sha(m.enc(opdoc))}
     assert final['reconciliation_sha256'] == m.sha(persist.canonico(informe_previsto))
     official = est['official']
+    # Roles del inventario y de finish_ml, resueltos con permisos_rol() del script (IAM REST, solo lectura).
+    personalizados = [f'projects/{m.P}/roles/' + n for n in ('bvlBqFinalWriter', 'bvlBqStagingWriter', 'bvlBqJobSubmitter',
+                                                              'bvlBqLockReleaser', 'bvlBqFinalDataReader', 'bvlBqFinalJobReader',
+                                                              'bvlBqFinalMetadataReader')]
+    predefinidos = ['roles/storage.objectViewer', 'roles/storage.objectCreator', 'roles/storage.objectAdmin',
+                    'roles/storage.objectUser', 'roles/storage.legacyObjectReader', 'roles/storage.legacyBucketReader',
+                    'roles/bigquery.dataViewer', 'roles/bigquery.readSessionUser', 'roles/run.viewer', 'roles/run.invoker',
+                    'roles/dataproc.worker', 'roles/iam.serviceAccountUser']
+    clave = ('storage.objects.get', 'storage.objects.create', 'storage.objects.delete', 'storage.objects.list',
+             'bigquery.tables.get', 'bigquery.jobs.create', 'bigquery.tables.updateData', 'run.executions.get')
+    roles = {}
+    for r in predefinidos + personalizados:
+        try:
+            perms = m.permisos_rol(r)
+        except RuntimeError as e:  # 403 con la cuenta de lectura: lo verifica la simulacion de Quality
+            roles[r] = {'leido': False, 'motivo': str(e)[:160]}
+            continue
+        roles[r] = {'leido': True, 'permisos': len(perms), 'relevantes': sorted(p for p in clave if p in perms)}
+    for malo in ('roles/../x', 'projects/otro/roles/x', 'storage.objectViewer'):
+        try:
+            m.url_rol(malo)
+            raise AssertionError('url_rol acepto ' + malo)
+        except RuntimeError:
+            pass
     accesos = {sa: [{'permiso': p, 'objeto': u} for p, u in v] for sa, v in m.accesos_requeridos(official).items()}
     ev = {
         'generado_utc': m.utc(ahora), 'script': 'ops/cierre_gold_bloque5/reanudar_fase8_002_persistir.py',
@@ -90,6 +114,7 @@ def main():
                                                         'not_before_utc', 'expires_at_utc', 'supplement_sha256')},
         },
         'accesos_requeridos_a_cubrir': accesos,
+        'roles_verificados_iam_rest': roles,
         'no_cubierto_aqui': ['PEM local y renovacion_bloque4 (filas IAM reales)', 'REFERENCIAS_STAGING_GOLD/RELEASES_F8',
                              'inventario y cobertura IAM (politicas de buckets)', 'workflow describe', 'Dataproc/no_active'],
     }
