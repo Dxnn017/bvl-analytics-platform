@@ -3,7 +3,8 @@
     python ops/web/desplegar_web.py <imagen@sha256:...>            # plan, sin cambios
     python ops/web/desplegar_web.py <imagen@sha256:...> --aplicar  # crea o actualiza el servicio
 
-Nunca agrega allUsers (sin acceso publico). ENABLE_FINAL_GOLD_WRITE=false e ingesta deshabilitada.
+Por defecto privada. Con --publico concede roles/run.invoker a allUsers (web abierta en internet, solo lectura).
+ENABLE_FINAL_GOLD_WRITE=false e ingesta deshabilitada; corre en Cloud Run 24/7, independiente de cualquier PC.
 """
 import argparse
 import json
@@ -25,6 +26,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('imagen')
     ap.add_argument('--aplicar', action='store_true')
+    ap.add_argument('--publico', action='store_true', help='acceso sin autenticacion desde internet')
     a = ap.parse_args()
     assert re.fullmatch(r'southamerica-west1-docker\.pkg\.dev/bvl-analytics-2026/bvl-app-images/[a-z0-9-]+@sha256:[0-9a-f]{64}',
                         a.imagen), 'Use la imagen del registro del proyecto fijada por digest'
@@ -34,7 +36,7 @@ def main():
                            'containers': [{'image': a.imagen, 'ports': [{'containerPort': 8080}],
                                            'env': [{'name': k, 'value': v} for k, v in ENV.items()],
                                            'resources': {'limits': {'cpu': '1', 'memory': '1Gi'}}}]}}
-    print(json.dumps({'servicio': SERVICIO, 'cuenta': SA, 'imagen': a.imagen, 'env': ENV, 'publico': False}, indent=2))
+    print(json.dumps({'servicio': SERVICIO, 'cuenta': SA, 'imagen': a.imagen, 'env': ENV, 'publico': a.publico}, indent=2))
     if not a.aplicar:
         print('PLAN (sin cambios). Use --aplicar.')
         return
@@ -55,7 +57,17 @@ def main():
         time.sleep(5)
     s = requests.get(f'{BASE}/{SERVICIO}', headers=h, timeout=60).json()
     pol = requests.get(f'{BASE}/{SERVICIO}:getIamPolicy', headers=h, timeout=60).json()
-    assert not any('allUsers' in b.get('members', []) for b in pol.get('bindings', [])), 'Servicio publico'
+    if a.publico:
+        binds = [b for b in pol.get('bindings', []) if b.get('role') != 'roles/run.invoker'] + [
+            {'role': 'roles/run.invoker', 'members': sorted({*next((b['members'] for b in pol.get('bindings', [])
+                                                                    if b.get('role') == 'roles/run.invoker'), []), 'allUsers'})}]
+        r = requests.post(f'{BASE}/{SERVICIO}:setIamPolicy', headers=h, timeout=60,
+                          json={'policy': {'bindings': binds, **({'etag': pol['etag']} if pol.get('etag') else {})}})
+        print('setIamPolicy', r.status_code, r.text[:300])
+        r.raise_for_status()
+        pol = requests.get(f'{BASE}/{SERVICIO}:getIamPolicy', headers=h, timeout=60).json()
+    publico = any('allUsers' in b.get('members', []) for b in pol.get('bindings', []))
+    assert publico == a.publico, 'Acceso publico distinto del solicitado'
     print('WEB_DESPLEGADA', s.get('uri'), '| revision', s.get('latestReadyRevision', '').rsplit('/', 1)[-1])
 
 
