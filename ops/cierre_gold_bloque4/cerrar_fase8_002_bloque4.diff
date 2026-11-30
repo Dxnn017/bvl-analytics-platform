@@ -1,0 +1,102 @@
+--- C:\Users\LENOVO~1\AppData\Local\Temp/claude/2086e94a84e18557/d5798d6a-3986-4b63-99bf-d9def8bc67fe/scratchpad/scripts_liz/cerrar_fase8_002_recuperacion.py	2026-11-29 18:00:18.000000000 -0500
++++ ops/cierre_gold_bloque4/cerrar_fase8_002_bloque4.py	2026-11-29 20:16:51.275163100 -0500
+@@ -288,6 +288,8 @@
+ SOURCES = {'src/auditoria/silver/auditoria_claves_silver.py': '54f989710048d9f8006ef96b21ea049f4356ff9cf0a4cc4d64041fa965713def', 'src/auditoria/silver/auditoria_cobertura_temporal.py': 'd23f0a26550d301ef0555ec273d91a938aa9213b23c5b79ad819375c35b9505d', 'src/
+ CONTRACT_SHA = '3e984da7684e08e3d2c825933cb4d7e02e8f6a1dbadcf367c5749093c380d340'
+ ADAPTER = '"""Suplemento de transporte F8. No presenta otros jobs ni cambia SQL firmado."""\nimport copy, hashlib, inspect, json, re, runpy, sys, types\nfrom pathlib import Path\n\ndef normalizar(raw, esperado, proyecto):\n    c=copy.deepcopy(raw)\n    tipo=\
++ADAPTER_002 = ADAPTER
+ BOOT_ORIGINAL = '"""Entrega controlada de entradas firmadas a los ejecutores."""\n\nimport os\nimport sys\nimport json\nimport hashlib\nimport subprocess\nimport tempfile\nfrom pathlib import Path\nfrom datetime import datetime, timezone\n\nfrom google.cloud 
+ WORKFLOW = 'main:\n  params: [args]\n  steps:\n    - inicializar:\n        assign:\n          - project: "bvl-analytics-2026"\n          - region: "southamerica-west1"\n          - enabled: ${sys.get_env("GOLD_REMOTE_ENABLED", "false")}\n          - run_id: $
+ ML_MODULES = {'scripts/__init__.py': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'scripts/processing/__init__.py': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'scripts/processing/riesgo.py': '2941419e60105a5a0cb
+@@ -493,8 +495,8 @@
+     refs=refwalk(hist,histprefix);need(len(refs)==100,'Inventario historico no contiene 100 referencias completas')
+     bq=bqc()
+     for t,n in COUNTS.items():
+-        x=bq.get_table(f'{P}.gold_analytics.{t}');need(x.num_rows==n-(56 if t=='mercado_valor_diario' else 0) and x.labels.get('version_gold')==OLD,'BigQuery base distinta '+t)
+-    need(bq.get_table(f'{P}.gold_analytics_staging.mercado_valor_diario_delta').num_rows==0,'Staging BigQuery no vacio')
++        x=bq.get_table(f'{P}.gold_analytics.{t}');need(x.num_rows==n and x.labels.get('version_gold')==OLD,'BigQuery post-MERGE distinta '+t)
++    need(bq.get_table(f'{P}.gold_analytics_staging.mercado_valor_diario_delta').num_rows==56,'Staging BigQuery distinto de 56')
+     for t in ('ml_predicciones_riesgo','ml_corridas_registro'):need(bq.get_table(f'{P}.gold_analytics.{t}').num_rows==0,'ML ya contiene datos; no duplicar')
+     # Exact source tree prepared by deployment; no remote downloads.
+     src=ROOT/'correccion_build_01/build_context';need(src.is_dir(),'Fuentes del build no disponibles')
+@@ -518,17 +520,22 @@
+         need(len(m['files'])==1 and m['files'][0]['records_count']==56,'Delta no acreditado')
+         delta=onlyref(m['files'][0]);df=t/'delta.parquet';df.write_bytes(read(cl,delta));report=jsonref(m['report_ref'])
+         INV=physical.construir_version(histdir,df,candidate);need(INV['files_count']==101 and INV['records_count']==83186,'Candidato fisico incorrecto')
+-        scope={**CTX,'plan':e['plan'],'staging_manifest':e['manifest'],'lock':e['lock'],'claim':e['claim'],'physical_inventory_sha256':sha(enc(INV)),'supplement_sha256':sha(ADAPTER.encode())}
++        scope={**CTX,'plan':e['plan'],'staging_manifest':e['manifest'],'lock':e['lock'],'claim':e['claim'],'physical_inventory_sha256':sha(enc(INV)),'supplement_sha256':sha(ADAPTER_002.encode())}
+         p=params.preparar_parametros(report,scope,CONTRACT_SHA);new=p['mercado_new_version'];newprefix=GB+'versions/mercado_valor_diario/version='+new+'/'
+         need(not glist(newprefix),'Version nueva ya existe')
+         transfer.preparar_transferencia(candidate,INV,new)
+         for op in ('load','precheck','merge','reconcile','verify_commit'):
+-            try:bq.get_job(ids.job_id(p,op));raise RuntimeError('Job previo detectado '+op)
+-            except NotFound:pass
++            j=bq.get_job(ids.job_id(p,op));need(j.state=='DONE' and not j.error_result,'Job BigQuery no terminal tras recuperacion 02: '+op)
+         SOURCE_HASHES={n+'.py':SOURCES['src/gold/bigquery/incremental/'+n+'.py'] for n in ('publicacion_definitiva_t22','ejecutor_publicacion_operativo_t22')}
+         # Make a ratifiable wrapper around the existing original bootstrap. Signature gates are unchanged.
+         BOOT=BOOT_ORIGINAL.replace('doc = validar_firma(raw, sig, pem)\n','doc = validar_firma(raw, sig, pem)\n'+"exigir(doc['bootstrap_sha256']==sha(sys.orig_argv[sys.orig_argv.index('-c')+1].encode()), 'Bootstrap no autorizado')\n"+"ADAPTER = "+repr(ADAPTER
+         BOOT=BOOT.replace('    proceso = subprocess.run(\n',"    comando = [sys.executable, '-c', ADAPTER, str(doc['inventory_bytes']), json.dumps(doc['source_hashes']), *comando[1:]]\n    proceso = subprocess.run(\n",1)
++        BOOT_V2=BOOT
++        BOOT_002=BOOT_ORIGINAL;ADAPTER_V2=ADAPTER;ADAPTER=ADAPTER_002
++        BOOT_002=BOOT_ORIGINAL.replace('doc = validar_firma(raw, sig, pem)\n','doc = validar_firma(raw, sig, pem)\n'+"exigir(doc['bootstrap_sha256']==sha(sys.orig_argv[sys.orig_argv.index('-c')+1].encode()), 'Bootstrap no autorizado')\n"+"ADAPTER = "+repr(ADA
++        BOOT_002=BOOT_002.replace('    proceso = subprocess.run(\n',"    comando = [sys.executable, '-c', ADAPTER, str(doc['inventory_bytes']), json.dumps(doc['source_hashes']), *comando[1:]]\n    proceso = subprocess.run(\n",1)
++        ADAPTER=ADAPTER_V2;BOOT=BOOT_V2
++        need(sha(BOOT_002.encode())=='ad1274de72707e4bca7b93525f90ef99cfb182b6b4669be6f5e92d2fd9a7f760' and sha(BOOT.encode())=='a3130919ac2ac3f1cf6d5f28e9e1d36c6ebf6c00e7b6d0546b55bf3025405f57','Bootstrap 002/v2 distinto')
+         compile(BOOT,'bootstrap_cierre','exec');need(len(BOOT.encode())<32000,'Bootstrap demasiado largo')
+         # Pre-validate complete configuration and SQL locally before consent.
+         quality={'schema_version':'BVL-T22-GOLD-BIGQUERY-QUALITY-v1',**CTX,'execution_scope_sha256':p['execution_scope_sha256'],'transfer_sha256':p['mercado_transfer_sha256'],'quality_approved':True,'records_count':56,'staging_manifest':e['manifest'],'invento
+@@ -543,7 +550,7 @@
+         log('Suplemento firmado:',sha(ADAPTER.encode()),'| No modifica SQL, conteos, identidades ni la imagen existente.')
+         need(resume,'Este recuperador exige el checkpoint 002 existente')
+         need(json.loads((OUT/'scope.json').read_text())==scope and json.loads((OUT/'inventory.json').read_text())==INV,'Candidato o alcance previo diferente')
+-        need((OUT/'adapter.py').read_bytes()==ADAPTER.encode() and (OUT/'bootstrap.py').read_bytes()==BOOT.encode() and (OUT/'gold_workflow.yaml').read_bytes()==WORKFLOW.encode(),'Codigo previo diferente')
++        need((OUT/'adapter.py').read_bytes()==ADAPTER_002.encode() and (OUT/'bootstrap.py').read_bytes()==BOOT_002.encode() and (OUT/'gold_workflow.yaml').read_bytes()==WORKFLOW.encode(),'Codigo previo diferente')
+         need(enc(json.loads((OUT/'preflight.json').read_text()))==enc({'params':p,'context':context,'configs':configs}),'Configuracion BigQuery previa diferente')
+         EXPIRY=PREVIOUS_EXPIRY; TERMINAL={}
+         need(datetime.now(timezone.utc)<datetime.fromisoformat(EXPIRY.replace('Z','+00:00')),'Permisos anteriores vencidos; no renovar implicitamente')
+@@ -556,11 +563,11 @@
+         need(env==expected_env,'Entorno Workflow distinto')
+         observed=json.loads(gc('workflows','describe',WF,'--location='+R,'--format=json'))
+         need(observed.get('userEnvVars')==env and observed.get('state')=='ACTIVE' and observed.get('sourceContents','').strip()==WORKFLOW.strip(),'Workflow previo distinto')
+-        wx=api('GET',WH+'/'+WROOT+WF+'/executions');need(not wx.get('executions') and not wx.get('nextPageToken'),'Workflow ya ejecutado')
++        wx=api('GET',WH+'/'+WROOT+WF+'/executions');need(all(json.loads(x.get('argument') or '{}').get('stage')=='bigquery' for x in wx.get('executions',[])) and not wx.get('nextPageToken'),'Workflow ejecutado fuera de bigquery')
+         jobs=json.loads(gc('run','jobs','list','--region='+R,'--format=json'))
+         names={str(j.get('name') or j.get('metadata',{}).get('name','')).rsplit('/',1)[-1] for j in jobs}
+-        need({n for n in names if n.startswith('bvl-f8-002-')}=={'bvl-f8-002-bigquery'},'Jobs posteriores o faltantes')
+-        for st in ('bigquery','transferir','registro','etiquetas','reconciliar','persistir'):
++        need({n for n in names if n.startswith('bvl-f8-002-') and not n.startswith('bvl-f8-002-bigquery-recuperacion-')}=={'bvl-f8-002-bigquery'},'Jobs posteriores o faltantes')
++        for st in ('transferir','registro','etiquetas','reconciliar','persistir'):
+             need(not glist(AUDIT+'remote_jobs/'+st+'/'),'Evidencia remota de etapa '+st)
+         official=AUDIT.rsplit('attempt_id=',1)[0]+'resultado_run.json'
+         need(not blob(client(),official).exists(retry=None),'Resultado oficial previo')
+@@ -582,20 +589,21 @@
+         def verify_window(doc):
+             now=datetime.now(timezone.utc)
+             need(datetime.fromisoformat(doc['not_before_utc'].replace('Z','+00:00'))<=now<datetime.fromisoformat(doc['expires_at_utc'].replace('Z','+00:00')),'Autorizacion firmada vencida')
+-        need({k:v for k,v in bqa.items() if k not in ('not_before_utc','expires_at_utc')}==expected_bqa,'Autorizacion BigQuery distinta');verify_window(bqa)
++        need({k:v for k,v in bqa.items() if k not in ('not_before_utc','expires_at_utc')}==expected_bqa,'Autorizacion BigQuery distinta')
+         bqfiles={'datos':dr,'autorizacion':ar,'firma':asig}
+         ir,isig,doc=prior_signed('bigquery_input')
+-        expected_doc={'schema_version':'BVL-T22-JOB-INPUT-v1','stage':'bigquery','service_account':BQSA,'executor_commit':GOLD,'stage_authorized':True,**CTX,'files':{**bqfiles,'quality':qr,'quality-firma':qs},'inventory_bytes':INV['bytes_total'],'source_hashe
+-        need({k:v for k,v in doc.items() if k not in ('not_before_utc','expires_at_utc')}==expected_doc,'Entrada firmada distinta');verify_window(doc)
+-        need({x.name.rsplit('/',1)[-1] for x in glist(AUTH)}=={'gold_quality.json','gold_quality.sig','bigquery_datos.json','bigquery_authorization.json','bigquery_authorization.sig','bigquery_input.json','bigquery_input.sig'},'Autorizaciones posteriores ines
++        expected_doc={'schema_version':'BVL-T22-JOB-INPUT-v1','stage':'bigquery','service_account':BQSA,'executor_commit':GOLD,'stage_authorized':True,**CTX,'files':{**bqfiles,'quality':qr,'quality-firma':qs},'inventory_bytes':INV['bytes_total'],'source_hashe
++        need({k:v for k,v in doc.items() if k not in ('not_before_utc','expires_at_utc')}==expected_doc,'Entrada firmada distinta')
++        need({x.name.rsplit('/',1)[-1] for x in glist(AUTH) if '/recovery/' not in x.name}=={'gold_quality.json','gold_quality.sig','bigquery_datos.json','bigquery_authorization.json','bigquery_authorization.sig','bigquery_input.json','bigquery_input.sig'},'A
+         jid='bvl-f8-002-bigquery';j=api('GET',RH+'/'+JROOT+'/'+jid);t=j['template']['template'];c=t['containers'][0]
+         expected_job_env={'BVL_STAGE_REF':json.dumps(ir),'BVL_STAGE_SIG_REF':json.dumps(isig),'BVL_PEM_REF':json.dumps(PEMREF),'BVL_RUN_ID':run,'BVL_ATTEMPT_ID':att,'BVL_BATCH_ID':batch}
+-        need(t['serviceAccount']==BQSA and int(t.get('maxRetries',0))==0 and len(t['containers'])==1 and c['image']==GOLD_IMAGE and c['command']==['python'] and c['args']==['-c',BOOT,'bigquery'] and {x['name']:json.loads(x['value']) if x['name'].endswith('_RE
+-        ex=api('GET',RH+'/'+JROOT+'/'+jid+'/executions');need(not ex.get('executions') and not ex.get('nextPageToken'),'BigQuery ya ejecutado')
++        need(t['serviceAccount']==BQSA and int(t.get('maxRetries',0))==0 and len(t['containers'])==1 and c['image']==GOLD_IMAGE and c['command']==['python'] and c['args']==['-c',BOOT_002,'bigquery'] and {x['name']:json.loads(x['value']) if x['name'].endswith(
++        ex=api('GET',RH+'/'+JROOT+'/'+jid+'/executions');need(len(ex.get('executions',[]))==1 and int(ex['executions'][0].get('failedCount',0))==1,'Ejecucion BigQuery original inesperada')
+         log('CHECKPOINT_002_VERIFICADO | reutilizando Job, Workflow, firmas y 101 Parquet')
+-        confirm('Se ejecutaran BigQuery, publicacion Gold y dos batches ML con autorizaciones separadas. Permisos temporales limitados. Puede consumir credito GCP. Se conservara el claim.','CERRAR_F8')
+-        verify_window(doc);verify_window(bqa)
+-        runjob('bigquery',jid)
++        confirm('Se ejecutaran BigQuery, publicacion Gold y dos batches ML con autorizaciones separadas. Permisos temporales limitados. Puede consumir credito GCP. Se conservara el claim.','CERRAR_F8_BLOQUE4')
++        # BigQuery cerrado por la recuperacion 02 (RECONCILE y VERIFY_COMMIT); no se ejecuta de nuevo.
++        rec02,rec02raw=obj(AUDIT+'recoveries/bigquery/02/receipt.json');rec02d=json.loads(rec02raw)
++        need(rec02d['schema_version']=='BVL-F8-BIGQUERY-RECOVERY-RECEIPT-v2' and rec02d['load_reused'] and rec02d['merge_reused'] and rec02d['result']['status']=='SEQUENCE_VALIDATED_CANDIDATE','Recuperacion 02 no acreditada')
+         prefix=AUDIT+'remote_jobs/bigquery/'
+         cr,cb=obj(prefix+'claim.json');rr,rb=obj(prefix+'receipt.json');r=json.loads(rb);c=json.loads(cb)
+         need(c['input_sha256']==r['input_sha256']==ir['sha256'] and r['stage']=='bigquery','Recibo no vinculado')
