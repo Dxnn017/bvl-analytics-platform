@@ -1,0 +1,25 @@
+{
+  "imagen_previa": "southamerica-west1-docker.pkg.dev/bvl-analytics-2026/bvl-dataproc-f8/gold-ml-runtime@sha256:f72afefdc2842230b68d569ce31f3499d537993c8bc32035f7ce324e708ad1f2",
+  "imagen_nueva": "southamerica-west1-docker.pkg.dev/bvl-analytics-2026/bvl-dataproc-f8/gold-ml-runtime@sha256:470abdd576ccb0807a237bd487242d79ab496d17bbec9d54242b41755c62a106",
+  "tag": "ml-numpy-20261130",
+  "cambio": "una capa: numpy 1.26.4, pandas 2.2.3, pytz/tzdata 2024.2, pyarrow 17.0.0 (26.0.1 exige NumPy>=2) en /opt/f8-venv; mismo usuario spark, PATH y PYSPARK_PYTHON",
+  "causa_fallo": "pyspark.ml (Spark 3.5) importa numpy y pandas; /opt/f8-venv solo tenia dependencias del ejecutor Gold -> ModuleNotFoundError: No module named 'numpy'",
+  "pruebas": {
+    "pip_check": "No broken requirements found.",
+    "imports_interprete": "/opt/f8-venv/bin/python 3.11.2 -> IMPORTS_ML_OK (25 modulos, pyspark 3.5.3)",
+    "imagen_previa_misma_prueba": "ModuleNotFoundError: No module named 'numpy' (reproduce el fallo)",
+    "pipeline_ml_local": "riesgo_main.py y bvl_ml.zip del release ae4ff67 (hashes del manifiesto) en el interprete de la imagen, Spark local, Gold real 2021-2025: entrena RF 24x5, evalua, guarda modelo y staging; exit 0",
+    "metricas_pipeline_local": {
+      "soporte_alto": 5835,
+      "precision_alto": 0.5788102475032566,
+      "recall_alto": 0.6853470437017994,
+      "f1_alto": 0.6275894538606404
+    }
+  },
+  "activos_ml_release": {
+    "riesgo_main.py": "1c8470a81753753bf67598a0541556564f7dea59ede6573a2812c1ae2279eafc",
+    "bvl_ml.zip": "7c13bfcdd9e598a3beb28c0dae9eeedd3f1cbbe797bb051ffd89a8a220da6c53",
+    "quality_f8_ml_candidate.zip": "67c0eb555e513f976fb1b5d9bf382f25e49e8e08ee4cbd5647d37bceeb8c3032"
+  },
+  "nota": "Java y PySpark de la prueba local se agregan solo en Dockerfile.prueba; Dataproc Serverless 2.2 aporta Spark y Java en ejecucion"
+}

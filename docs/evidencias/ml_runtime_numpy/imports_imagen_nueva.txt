@@ -1,0 +1,32 @@
+{
+ "interprete": "/opt/f8-venv/bin/python",
+ "python": "3.11.2",
+ "modulos": {
+  "numpy": "1.26.4",
+  "pandas": "2.2.3",
+  "pyarrow": "17.0.0",
+  "google.cloud.bigquery": "3.47.0",
+  "google.cloud.storage": "2.16.0",
+  "google.cloud.kms": "2.24.1",
+  "cryptography": "43.0.3",
+  "pyspark": "3.5.3",
+  "pyspark.ml": "ok",
+  "pyspark.ml.classification": "ok",
+  "pyspark.ml.feature": "ok",
+  "pyspark.ml.functions": "ok",
+  "pyspark.ml.util": "ok",
+  "pyspark.ml.linalg": "ok",
+  "quality_f8_ml": "ok",
+  "scripts": "ok",
+  "scripts.ingestion": "ok",
+  "scripts.ingestion.muestra": "ok",
+  "scripts.integration": "ok",
+  "scripts.integration.ejecucion_ml": "ok",
+  "scripts.integration.registro": "ok",
+  "scripts.processing": "ok",
+  "scripts.processing.etiqueta": "ok",
+  "scripts.processing.riesgo": "ok",
+  "scripts.processing.versiones_gold": "ok"
+ }
+}
+IMPORTS_ML_OK

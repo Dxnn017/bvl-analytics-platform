@@ -4,6 +4,7 @@
     python ops/web/desplegar_web.py <imagen@sha256:...> --aplicar  # crea o actualiza el servicio
 
 Por defecto privada. Con --publico concede roles/run.invoker a allUsers (web abierta en internet, solo lectura).
+Con --ml-oficial la web lee solo gold_analytics.ml_* (sin BVL_ML_LOCAL); exige antes una corrida ML PUBLICADA.
 ENABLE_FINAL_GOLD_WRITE=false e ingesta deshabilitada; corre en Cloud Run 24/7, independiente de cualquier PC.
 """
 import argparse
@@ -22,21 +23,38 @@ BASE = f'https://run.googleapis.com/v2/projects/{P}/locations/{R}/services'
 ENV = {'BVL_ENV': 'gcp', 'BVL_LECTURAS': 'bigquery', 'ENABLE_FINAL_GOLD_WRITE': 'false', 'BVL_PRECALENTAR': '0', 'BVL_ML_LOCAL': '/app/ml_web'}
 
 
+def ml_publicado():
+    """Solo lectura: corridas PUBLICADO y filas en las tablas oficiales ML."""
+    from google.cloud import bigquery
+    bq = bigquery.Client(project=P)
+    q = (f"SELECT (SELECT COUNT(*) FROM `{P}.gold_analytics.ml_corridas_registro` WHERE estado='PUBLICADO') AS corridas, "
+         f"(SELECT COUNT(*) FROM `{P}.gold_analytics.ml_predicciones_riesgo`) AS predicciones")
+    fila = dict(list(bq.query(q, job_config=bigquery.QueryJobConfig(maximum_bytes_billed=10**8)).result())[0])
+    return fila
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('imagen')
     ap.add_argument('--aplicar', action='store_true')
     ap.add_argument('--publico', action='store_true', help='acceso sin autenticacion desde internet')
+    ap.add_argument('--ml-oficial', action='store_true', help='sin predicciones locales: solo gold_analytics.ml_*')
     a = ap.parse_args()
+    env = dict(ENV)
+    if a.ml_oficial:
+        env.pop('BVL_ML_LOCAL')
+        fila = ml_publicado()
+        print('ML oficial en BigQuery:', fila)
+        assert fila['corridas'] >= 1 and fila['predicciones'] > 0, 'ML aun no publicado oficialmente: no se retira la evaluacion'
     assert re.fullmatch(r'southamerica-west1-docker\.pkg\.dev/bvl-analytics-2026/bvl-app-images/[a-z0-9-]+@sha256:[0-9a-f]{64}',
                         a.imagen), 'Use la imagen del registro del proyecto fijada por digest'
     cuerpo = {'ingress': 'INGRESS_TRAFFIC_ALL', 'labels': {'fase': 'f8', 'componente': 'web'},
               'template': {'serviceAccount': SA, 'maxInstanceRequestConcurrency': 40, 'timeout': '120s',
                            'scaling': {'minInstanceCount': 0, 'maxInstanceCount': 2},
                            'containers': [{'image': a.imagen, 'ports': [{'containerPort': 8080}],
-                                           'env': [{'name': k, 'value': v} for k, v in ENV.items()],
+                                           'env': [{'name': k, 'value': v} for k, v in env.items()],
                                            'resources': {'limits': {'cpu': '1', 'memory': '1Gi'}}}]}}
-    print(json.dumps({'servicio': SERVICIO, 'cuenta': SA, 'imagen': a.imagen, 'env': ENV, 'publico': a.publico}, indent=2))
+    print(json.dumps({'servicio': SERVICIO, 'cuenta': SA, 'imagen': a.imagen, 'env': env, 'publico': a.publico}, indent=2))
     if not a.aplicar:
         print('PLAN (sin cambios). Use --aplicar.')
         return

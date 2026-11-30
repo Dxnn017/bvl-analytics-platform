@@ -1,0 +1,7 @@
+# Dependencias de pyspark.ml (Spark 3.5: numpy<2 y pandas) para el intérprete /opt/f8-venv de la imagen ML.
+# pyarrow 26 (capa previa) exige NumPy>=2; 17.0.0 admite NumPy 1.x y 2.x.
+numpy==1.26.4
+pandas==2.2.3
+pytz==2024.2
+tzdata==2024.2
+pyarrow==17.0.0
