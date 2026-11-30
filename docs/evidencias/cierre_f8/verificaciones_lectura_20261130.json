@@ -1,0 +1,63 @@
+{
+  "generado_utc": "2026-11-30T01:10:00Z",
+  "modo": "solo lectura con la cuenta de Matthew",
+  "actAs_confirmado": [
+    "sa-bvl-bigquery",
+    "sa-bvl-gold",
+    "sa-bvl-orchestrator",
+    "sa-bvl-eventarc",
+    "sa-bvl-ml",
+    "sa-bvl-app"
+  ],
+  "verificador_quality_ml": {
+    "objeto": "gs://bvl26-gold-7f3a9c/ml/codigo/commit=ae4ff6782e72a1ed70713839c0b6763cb4edad04/quality_f8_ml_candidate.zip",
+    "generation": "1795988094001790",
+    "sha256": "67c0eb555e513f976fb1b5d9bf382f25e49e8e08ee4cbd5647d37bceeb8c3032",
+    "funcion": "quality_f8_ml:verificar",
+    "clave_quality_sha256": "b19da9a7bc0c801463003ad009223e5f5421204d5f83396f998d1fc89505439f",
+    "compatible_con_cargar_verificador": true,
+    "rechaza_firma_invalida": true,
+    "configuracion": {
+      "ML_VERIFICADOR_QUALITY": "quality_f8_ml:verificar",
+      "ML_PY_FILES": "gs://bvl26-gold-7f3a9c/ml/codigo/commit=ae4ff6782e72a1ed70713839c0b6763cb4edad04/bvl_ml.zip,gs://bvl26-gold-7f3a9c/ml/codigo/commit=ae4ff6782e72a1ed70713839c0b6763cb4edad04/quality_f8_ml_candidate.zip",
+      "ML_MAIN_URI": "gs://bvl26-gold-7f3a9c/ml/codigo/commit=ae4ff6782e72a1ed70713839c0b6763cb4edad04/riesgo_main.py",
+      "ML_PAQUETE_MANIFIESTO_URI": "gs://bvl26-gold-7f3a9c/ml/codigo/commit=ae4ff6782e72a1ed70713839c0b6763cb4edad04/MANIFIESTO_RELEASE_ML.json"
+    },
+    "paquete_ae4ff67_sha_verificado": {
+      "bvl_ml.zip": "7c13bfcdd9e598a3beb28c0dae9eeedd3f1cbbe797bb051ffd89a8a220da6c53",
+      "riesgo_main.py": "1c8470a81753753bf67598a0541556564f7dea59ede6573a2812c1ae2279eafc"
+    }
+  },
+  "consumo_bigquery_desde_2026-11-01": [
+    {
+      "cuenta": "sa-bvl-bigquery",
+      "jobs": 137,
+      "gib_facturados": 1.57,
+      "usd_aprox": 0.0096
+    },
+    {
+      "cuenta": "matthew (lecturas y verificaciones)",
+      "jobs": 221,
+      "gib_facturados": 0.302,
+      "usd_aprox": 0.0018
+    },
+    {
+      "cuenta": "lizeth",
+      "jobs": 6,
+      "gib_facturados": 0.01,
+      "usd_aprox": 0.0001
+    }
+  ],
+  "app_desplegada": {
+    "servicio": "bvl-riesgo-app",
+    "tipo": "Streamlit",
+    "cuenta": "sa-bvl-app",
+    "DATA_BACKEND": "bigquery",
+    "privada": true,
+    "salud_stcore": 200,
+    "jobs_bigquery_de_sa-bvl-app": 0,
+    "observacion": "Responde y esta sana, pero no hay jobs BigQuery de sa-bvl-app; el consumo de datos no queda demostrado (puede leer via Storage API o no haberse abierto una sesion). Pendiente validar con sesion de navegador o desplegar la web React (backend.api) que lee BigQuery."
+  },
+  "workflow_bvl-ingesta-e2e_v3": "no desplegado; requiere configuracion Silver (POLITICA_QUALITY_REF, RELEASE_SILVER_REF, SILVER_PUBLICACION_URI_TEMPLATE) e imagen del servicio de orquestacion",
+  "eventarc_triggers": 0
+}

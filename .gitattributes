@@ -1,1 +1,3 @@
 ops/recuperacion_bigquery_02/bootstrap.py text eol=lf
+ops/cierre_gold_bloque4/*.py text eol=lf
+ops/cierre_gold_bloque4/base_cierre_productivo_002/* -text

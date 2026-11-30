@@ -1,0 +1,12 @@
+tests/test_adapter_gold_v2.py::test_v1_reproduce_recursion PASSED
+tests/test_adapter_gold_v2.py::test_v1_reproduce_keyerror_status PASSED
+tests/test_adapter_gold_v2.py::test_v2_get_job_no_espera_ni_recursa PASSED
+tests/test_adapter_gold_v2.py::test_v2_query_espera_por_sondeo PASSED
+tests/test_adapter_gold_v2.py::test_v2_result_de_la_libreria_no_recursa PASSED
+tests/test_adapter_gold_v2.py::test_v2_verificar_recibe_status PASSED
+tests/test_adapter_gold_v2.py::test_v2_exige_job_id_determinista PASSED
+tests/test_adapter_gold_v2.py::test_v2_job_fallido_y_plazo PASSED
+tests/test_adapter_gold_v2.py::test_normalizar_identico_a_v1 PASSED
+tests/test_adapter_gold_v2.py::test_bootstrap_generado_solo_cambia_el_adapter PASSED
+  BigQuery cannot retry a failed job by using the exact
+======================== 10 passed, 1 warning in 0.60s ========================

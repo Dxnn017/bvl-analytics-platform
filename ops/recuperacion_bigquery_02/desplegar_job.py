@@ -12,7 +12,7 @@ La ejecucion se lanza aparte, solo cuando se coordine con Quality:
 import argparse
 import hashlib
 import json
-import subprocess
+
 from pathlib import Path
 
 import requests
@@ -62,8 +62,11 @@ def main():
     if not a.aplicar:
         print('PLAN (sin cambios). Usa --aplicar para crear el job.')
         return
-    token = subprocess.run('gcloud auth print-access-token', shell=True, capture_output=True, text=True,
-                           check=True).stdout.strip()
+    import google.auth
+    from google.auth.transport.requests import Request
+    cred, _ = google.auth.default(scopes=['https://www.googleapis.com/auth/cloud-platform'])
+    cred.refresh(Request())
+    token = cred.token
     r = requests.post(f'https://run.googleapis.com/v2/projects/{P}/locations/{R}/jobs?jobId={JOB}',
                       headers={'Authorization': 'Bearer ' + token}, json=cuerpo, timeout=60)
     print(r.status_code, r.text[:800])
