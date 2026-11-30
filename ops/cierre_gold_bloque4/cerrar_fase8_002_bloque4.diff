@@ -1,5 +1,5 @@
 --- C:\Users\LENOVO~1\AppData\Local\Temp/claude/2086e94a84e18557/d5798d6a-3986-4b63-99bf-d9def8bc67fe/scratchpad/scripts_liz/cerrar_fase8_002_recuperacion.py	2026-11-29 18:00:18.000000000 -0500
-+++ ops/cierre_gold_bloque4/cerrar_fase8_002_bloque4.py	2026-11-29 20:51:39.976040600 -0500
++++ ops/cierre_gold_bloque4/cerrar_fase8_002_bloque4.py	2026-11-29 21:00:31.024394000 -0500
 @@ -288,6 +288,8 @@
  SOURCES = {'src/auditoria/silver/auditoria_claves_silver.py': '54f989710048d9f8006ef96b21ea049f4356ff9cf0a4cc4d64041fa965713def', 'src/auditoria/silver/auditoria_cobertura_temporal.py': 'd23f0a26550d301ef0555ec273d91a938aa9213b23c5b79ad819375c35b9505d', 'src/
  CONTRACT_SHA = '3e984da7684e08e3d2c825933cb4d7e02e8f6a1dbadcf367c5749093c380d340'
@@ -8,6 +8,15 @@
  BOOT_ORIGINAL = '"""Entrega controlada de entradas firmadas a los ejecutores."""\n\nimport os\nimport sys\nimport json\nimport hashlib\nimport subprocess\nimport tempfile\nfrom pathlib import Path\nfrom datetime import datetime, timezone\n\nfrom google.cloud 
  WORKFLOW = 'main:\n  params: [args]\n  steps:\n    - inicializar:\n        assign:\n          - project: "bvl-analytics-2026"\n          - region: "southamerica-west1"\n          - enabled: ${sys.get_env("GOLD_REMOTE_ENABLED", "false")}\n          - run_id: $
  ML_MODULES = {'scripts/__init__.py': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'scripts/processing/__init__.py': 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', 'scripts/processing/riesgo.py': '2941419e60105a5a0cb
+@@ -341,7 +343,7 @@
+     global PREVIOUS_GRANTS, PREVIOUS_EXPIRY
+     if not OUT.exists(): return False
+     need(OUT.is_dir() and not OUT.is_symlink(),'Directorio de evidencia invalido')
+-    allowed={'scope.json','inventory.json','adapter.py','bootstrap.py','preflight.json','gold_workflow.yaml','gold_workflow_env.yaml','physical_refs.json','exclusion_execution_verified.json','gold_quality.json','gold_quality.sig','bigquery_authorization.json'
++    allowed={'scope.json','inventory.json','adapter.py','bootstrap.py','preflight.json','gold_workflow.yaml','gold_workflow_env.yaml','physical_refs.json','exclusion_execution_verified.json','gold_quality.json','gold_quality.sig','bigquery_authorization.json'
+     files=list(OUT.iterdir())
+     need(all(f.is_file() and not f.is_symlink() and (f.name in allowed or re.fullmatch(r'iam_(intent|applied)_[A-Za-z0-9]+\.json',f.name) or re.fullmatch(r'error_\d{8}T\d{6}\.txt',f.name)) for f in files),'Evidencia posterior inesperada: no reenviar')
+     need(all((OUT/n).is_file() for n in allowed),'Evidencia de creacion BigQuery incompleta')
 @@ -419,12 +421,68 @@
      need(x.get('completionTime') and int(x.get('succeededCount',0))==1 and int(x.get('failedCount',0))==0 and int(x.get('runningCount',0))==0,'Job no exitoso: '+jid)
      return x
@@ -124,7 +133,7 @@
          compile(BOOT,'bootstrap_cierre','exec');need(len(BOOT.encode())<32000,'Bootstrap demasiado largo')
          # Pre-validate complete configuration and SQL locally before consent.
          quality={'schema_version':'BVL-T22-GOLD-BIGQUERY-QUALITY-v1',**CTX,'execution_scope_sha256':p['execution_scope_sha256'],'transfer_sha256':p['mercado_transfer_sha256'],'quality_approved':True,'records_count':56,'staging_manifest':e['manifest'],'invento
-@@ -543,24 +606,37 @@
+@@ -543,24 +606,43 @@
          log('Suplemento firmado:',sha(ADAPTER.encode()),'| No modifica SQL, conteos, identidades ni la imagen existente.')
          need(resume,'Este recuperador exige el checkpoint 002 existente')
          need(json.loads((OUT/'scope.json').read_text())==scope and json.loads((OUT/'inventory.json').read_text())==INV,'Candidato o alcance previo diferente')
@@ -161,7 +170,13 @@
          observed=json.loads(gc('workflows','describe',WF,'--location='+R,'--format=json'))
          need(observed.get('userEnvVars')==env and observed.get('state')=='ACTIVE' and observed.get('sourceContents','').strip()==WORKFLOW.strip(),'Workflow previo distinto')
 -        wx=api('GET',WH+'/'+WROOT+WF+'/executions');need(not wx.get('executions') and not wx.get('nextPageToken'),'Workflow ya ejecutado')
-+        wx=api('GET',WH+'/'+WROOT+WF+'/executions');need(all(json.loads(x.get('argument') or '{}').get('stage')=='bigquery' for x in wx.get('executions',[])) and not wx.get('nextPageToken'),'Workflow ejecutado fuera de bigquery')
++        wx=api('GET',WH+'/'+WROOT+WF+'/executions');wi=json.loads((OUT/'bigquery_workflow_intent.json').read_text());ws=json.loads((OUT/'bigquery_workflow_submission.json').read_text());wt=json.loads((OUT/'bigquery_workflow_terminal.json').read_text())
++        need(wi=={'workflow':WF,'stage':'bigquery','job':'bvl-f8-002-bigquery'},'Intencion workflow BigQuery distinta')
++        arg={'run_id':run,'attempt_id':att,'stage':'bigquery'}
++        need(ws.get('name') and ws.get('name')==wt.get('name') and ws['name'].rsplit('/executions/',1)[0].endswith('/workflows/'+WF),'Envio workflow BigQuery distinto')
++        need(json.loads(ws.get('argument') or json.dumps(arg))==arg and json.loads(wt.get('argument') or '{}')==arg,'Argumento workflow BigQuery distinto')
++        need(wt.get('state')=='SUCCEEDED' and json.loads(wt.get('result') or '{}').get('status')=='BLOCK_AND_RECOVER','Terminal workflow BigQuery distinto')
++        xs=wx.get('executions',[]);need(len(xs)==1 and not wx.get('nextPageToken') and xs[0].get('name')==wt['name'] and xs[0].get('state')=='SUCCEEDED','Workflow con ejecuciones distintas de la historica')
          jobs=json.loads(gc('run','jobs','list','--region='+R,'--format=json'))
          names={str(j.get('name') or j.get('metadata',{}).get('name','')).rsplit('/',1)[-1] for j in jobs}
 -        need({n for n in names if n.startswith('bvl-f8-002-')}=={'bvl-f8-002-bigquery'},'Jobs posteriores o faltantes')
@@ -171,7 +186,7 @@
              need(not glist(AUDIT+'remote_jobs/'+st+'/'),'Evidencia remota de etapa '+st)
          official=AUDIT.rsplit('attempt_id=',1)[0]+'resultado_run.json'
          need(not blob(client(),official).exists(retry=None),'Resultado oficial previo')
-@@ -582,20 +658,26 @@
+@@ -582,20 +664,26 @@
          def verify_window(doc):
              now=datetime.now(timezone.utc)
              need(datetime.fromisoformat(doc['not_before_utc'].replace('Z','+00:00'))<=now<datetime.fromisoformat(doc['expires_at_utc'].replace('Z','+00:00')),'Autorizacion firmada vencida')
@@ -207,7 +222,7 @@
          prefix=AUDIT+'remote_jobs/bigquery/'
          cr,cb=obj(prefix+'claim.json');rr,rb=obj(prefix+'receipt.json');r=json.loads(rb);c=json.loads(cb)
          need(c['input_sha256']==r['input_sha256']==ir['sha256'] and r['stage']=='bigquery','Recibo no vinculado')
-@@ -647,7 +729,7 @@
+@@ -647,7 +735,7 @@
          need(not blob(client(),LOCK).exists(retry=None) and jsonref(e['claim'])==claim,'Liberacion no verificada');relr,relraw=obj(AUDIT+'release/release_receipt.json');need(json.loads(relraw)['status']=='GOLD_LOCK_RELEASED_CLAIM_PRESERVED','Recibo de liberac
          log('RESERVA_GOLD_LIBERADA_CLAIM_CONSERVADO')
          finish_ml(rel,mlman,final,orf,osf,dp,regref,new)
@@ -216,7 +231,7 @@
          log('FASE_8_CERRADA_SUPERVISADA_OK',OUT/'CIERRE_FASE8.json')
  
  def fingerprint(uri):
-@@ -730,7 +812,10 @@
+@@ -730,7 +818,10 @@
          for jid in res['jobs']:
              job=bqc().get_job(jid);need(job.state=='DONE' and not job.error_result,'Job ML no terminal '+jid)
          return rr,res,pr,rep
@@ -228,7 +243,7 @@
      mod=fingerprint(mp);need(mod['objetos']>0 and rep['modelo']['huella']==mod,'Modelo ML no acreditado')
      bt=bqc();count=bt.get_table(res['staging']).num_rows;need(count>0 and bt.get_table(res['registro']).num_rows==1,'Staging ML incompatible')
      # Revoke Spark temporary writes before fixing checkpoint for final publication.
-@@ -738,8 +823,11 @@
+@@ -738,8 +829,11 @@
          if x['kind']=='bucket' and 'MLTemp' in x['condition']:
              gc('storage','buckets','remove-iam-policy-binding',x['resource'],'--member=serviceAccount:'+x['sa'],'--role='+x['role'],'--condition='+x['condition']);GRANTS.remove(x)
      log('ML_PROCESADO_OK | predicciones:',count,'| modelo:',mp)

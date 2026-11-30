@@ -343,7 +343,7 @@ def recover_deploy_failure():
     global PREVIOUS_GRANTS, PREVIOUS_EXPIRY
     if not OUT.exists(): return False
     need(OUT.is_dir() and not OUT.is_symlink(),'Directorio de evidencia invalido')
-    allowed={'scope.json','inventory.json','adapter.py','bootstrap.py','preflight.json','gold_workflow.yaml','gold_workflow_env.yaml','physical_refs.json','exclusion_execution_verified.json','gold_quality.json','gold_quality.sig','bigquery_authorization.json','bigquery_authorization.sig','bigquery_input.json','bigquery_input.sig','bigquery_job.json','bigquery_create_submission.json','bigquery_create_operation.json'}
+    allowed={'scope.json','inventory.json','adapter.py','bootstrap.py','preflight.json','gold_workflow.yaml','gold_workflow_env.yaml','physical_refs.json','exclusion_execution_verified.json','gold_quality.json','gold_quality.sig','bigquery_authorization.json','bigquery_authorization.sig','bigquery_input.json','bigquery_input.sig','bigquery_job.json','bigquery_create_submission.json','bigquery_create_operation.json','bigquery_workflow_intent.json','bigquery_workflow_submission.json','bigquery_workflow_terminal.json'}
     files=list(OUT.iterdir())
     need(all(f.is_file() and not f.is_symlink() and (f.name in allowed or re.fullmatch(r'iam_(intent|applied)_[A-Za-z0-9]+\.json',f.name) or re.fullmatch(r'error_\d{8}T\d{6}\.txt',f.name)) for f in files),'Evidencia posterior inesperada: no reenviar')
     need(all((OUT/n).is_file() for n in allowed),'Evidencia de creacion BigQuery incompleta')
@@ -632,7 +632,13 @@ def main():
         need(env==expected_env,'Entorno Workflow distinto')
         observed=json.loads(gc('workflows','describe',WF,'--location='+R,'--format=json'))
         need(observed.get('userEnvVars')==env and observed.get('state')=='ACTIVE' and observed.get('sourceContents','').strip()==WORKFLOW.strip(),'Workflow previo distinto')
-        wx=api('GET',WH+'/'+WROOT+WF+'/executions');need(all(json.loads(x.get('argument') or '{}').get('stage')=='bigquery' for x in wx.get('executions',[])) and not wx.get('nextPageToken'),'Workflow ejecutado fuera de bigquery')
+        wx=api('GET',WH+'/'+WROOT+WF+'/executions');wi=json.loads((OUT/'bigquery_workflow_intent.json').read_text());ws=json.loads((OUT/'bigquery_workflow_submission.json').read_text());wt=json.loads((OUT/'bigquery_workflow_terminal.json').read_text())
+        need(wi=={'workflow':WF,'stage':'bigquery','job':'bvl-f8-002-bigquery'},'Intencion workflow BigQuery distinta')
+        arg={'run_id':run,'attempt_id':att,'stage':'bigquery'}
+        need(ws.get('name') and ws.get('name')==wt.get('name') and ws['name'].rsplit('/executions/',1)[0].endswith('/workflows/'+WF),'Envio workflow BigQuery distinto')
+        need(json.loads(ws.get('argument') or json.dumps(arg))==arg and json.loads(wt.get('argument') or '{}')==arg,'Argumento workflow BigQuery distinto')
+        need(wt.get('state')=='SUCCEEDED' and json.loads(wt.get('result') or '{}').get('status')=='BLOCK_AND_RECOVER','Terminal workflow BigQuery distinto')
+        xs=wx.get('executions',[]);need(len(xs)==1 and not wx.get('nextPageToken') and xs[0].get('name')==wt['name'] and xs[0].get('state')=='SUCCEEDED','Workflow con ejecuciones distintas de la historica')
         jobs=json.loads(gc('run','jobs','list','--region='+R,'--format=json'))
         names={str(j.get('name') or j.get('metadata',{}).get('name','')).rsplit('/',1)[-1] for j in jobs}
         need({n for n in names if n.startswith('bvl-f8-002-') and not n.startswith('bvl-f8-002-bigquery-recuperacion-')}=={'bvl-f8-002-bigquery'},'Jobs posteriores o faltantes')

@@ -92,7 +92,11 @@ def generar(origen: str) -> str:
     rep("need({n for n in names if n.startswith('bvl-f8-002-')}=={'bvl-f8-002-bigquery'},'Jobs posteriores o faltantes')",
         "need({n for n in names if n.startswith('bvl-f8-002-') and not n.startswith('bvl-f8-002-bigquery-recuperacion-')}=={'bvl-f8-002-bigquery'},'Jobs posteriores o faltantes')")
     rep("need(not wx.get('executions') and not wx.get('nextPageToken'),'Workflow ya ejecutado')",
-        "need(all(json.loads(x.get('argument') or '{}').get('stage')=='bigquery' for x in wx.get('executions',[])) and not wx.get('nextPageToken'),'Workflow ejecutado fuera de bigquery')")
+        WF_HIST.strip('\n').replace('\n', '\n        '))
+    # Evidencia legitima del checkpoint: lo que runjob('bigquery') guardo antes de fallar (s25tq).
+    rep("'bigquery_job.json','bigquery_create_submission.json','bigquery_create_operation.json'}",
+        "'bigquery_job.json','bigquery_create_submission.json','bigquery_create_operation.json',"
+        "'bigquery_workflow_intent.json','bigquery_workflow_submission.json','bigquery_workflow_terminal.json'}")
     rep("        for st in ('bigquery','transferir','registro','etiquetas','reconciliar','persistir'):\n            need(not glist(AUDIT+'remote_jobs/'+st+'/'),'Evidencia remota de etapa '+st)",
         "        for st in ('transferir','registro','etiquetas','reconciliar','persistir'):\n            need(not glist(AUDIT+'remote_jobs/'+st+'/'),'Evidencia remota de etapa '+st)")
     rep("==expected_bqa,'Autorizacion BigQuery distinta');verify_window(bqa)", "==expected_bqa,'Autorizacion BigQuery distinta')")
@@ -173,7 +177,19 @@ def generar(origen: str) -> str:
     return t
 
 
-REC02_GEN, REC02_SHA = '1796002251032265', 'fec8dbe44c3e64e11e69131a4c813ffda7e4b36be89a96b46b79dc00fa605e44'
+# Ejecucion historica unica del workflow Gold (bigquery, 29/11 23:05): SUCCEEDED con BLOCK_AND_RECOVER
+# porque el job s25tq fallo. Se valida contra los tres archivos del checkpoint y contra la API.
+WF_HIST = r'''
+wi=json.loads((OUT/'bigquery_workflow_intent.json').read_text());ws=json.loads((OUT/'bigquery_workflow_submission.json').read_text());wt=json.loads((OUT/'bigquery_workflow_terminal.json').read_text())
+need(wi=={'workflow':WF,'stage':'bigquery','job':'bvl-f8-002-bigquery'},'Intencion workflow BigQuery distinta')
+arg={'run_id':run,'attempt_id':att,'stage':'bigquery'}
+need(ws.get('name') and ws.get('name')==wt.get('name') and ws['name'].rsplit('/executions/',1)[0].endswith('/workflows/'+WF),'Envio workflow BigQuery distinto')
+need(json.loads(ws.get('argument') or json.dumps(arg))==arg and json.loads(wt.get('argument') or '{}')==arg,'Argumento workflow BigQuery distinto')
+need(wt.get('state')=='SUCCEEDED' and json.loads(wt.get('result') or '{}').get('status')=='BLOCK_AND_RECOVER','Terminal workflow BigQuery distinto')
+xs=wx.get('executions',[]);need(len(xs)==1 and not wx.get('nextPageToken') and xs[0].get('name')==wt['name'] and xs[0].get('state')=='SUCCEEDED','Workflow con ejecuciones distintas de la historica')
+'''
+
+REC02_GEN, REC02_SHA ='1796002251032265', 'fec8dbe44c3e64e11e69131a4c813ffda7e4b36be89a96b46b79dc00fa605e44'
 STD02_GEN, STD02_SHA = '1796002251432973', '44eebf057f348a1de6e8dc3abfef822c95b99d71a24654ba5498d4cf5ca0a66d'
 CLAIM_GEN = '1795993531436124'
 

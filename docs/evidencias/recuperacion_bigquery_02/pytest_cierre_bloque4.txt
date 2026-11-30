@@ -15,4 +15,13 @@ tests/test_cierre_bloque4.py::test_run_iam_rechaza
 tests/test_cierre_bloque4.py::test_run_iam_detecta_politica_no_aplicada PASSED
 tests/test_cierre_bloque4.py::test_retirar_recovery02 PASSED
 tests/test_cierre_bloque4.py::test_job_bigquery_original_con_una_ejecucion_fallida PASSED
-============================= 17 passed in 0.37s ==============================
+tests/test_cierre_bloque4.py::test_arranque_con_inventario_real_del_checkpoint PASSED
+tests/test_cierre_bloque4.py::test_arranque_rechaza_evidencia_desconocida PASSED
+tests/test_cierre_bloque4.py::test_arranque_exige_los_tres_archivos_del_workflow PASSED
+tests/test_cierre_bloque4.py::test_workflow_historico_real_valido PASSED
+tests/test_cierre_bloque4.py::test_workflow_historico_rechaza_alteraciones
+tests/test_cierre_bloque4.py::test_workflow_historico_rechaza_alteraciones
+tests/test_cierre_bloque4.py::test_workflow_historico_rechaza_alteraciones
+tests/test_cierre_bloque4.py::test_workflow_historico_rechaza_alteraciones
+tests/test_cierre_bloque4.py::test_workflow_historico_rechaza_otra_ejecucion PASSED
+============================= 26 passed in 0.69s ==============================

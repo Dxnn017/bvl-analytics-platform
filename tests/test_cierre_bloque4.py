@@ -205,3 +205,111 @@ def test_job_bigquery_original_con_una_ejecucion_fallida():
     assert eval(m.group(1), {"j": otra, "str": str}) is False
     ex = next(l for l in SCRIPT.splitlines() if "'Ejecucion BigQuery original inesperada'" in l)
     assert "bvl-f8-002-bigquery-s25tq" in ex and "succeededCount" in ex
+
+
+# ------------------------------------------------------------- arranque con el inventario real del checkpoint 002
+
+ALLOWED_002 = ['scope.json', 'inventory.json', 'adapter.py', 'bootstrap.py', 'preflight.json', 'gold_workflow.yaml',
+               'gold_workflow_env.yaml', 'physical_refs.json', 'exclusion_execution_verified.json', 'gold_quality.json',
+               'gold_quality.sig', 'bigquery_authorization.json', 'bigquery_authorization.sig', 'bigquery_input.json',
+               'bigquery_input.sig', 'bigquery_job.json', 'bigquery_create_submission.json', 'bigquery_create_operation.json']
+WORKFLOW_002 = ['bigquery_workflow_intent.json', 'bigquery_workflow_submission.json', 'bigquery_workflow_terminal.json']
+TAGS = ['GoldControlRead', 'GoldAudit', 'BQControlRead', 'BQAudit', 'RelControlRead', 'RelAudit', 'GoldCAS',
+        'GoldVersionCreate', 'GoldDataRead', 'BQDataRead', 'ReleaseLock', 'BQWrite', 'BQLabel', 'BQRead', 'BQSubmit',
+        'OrchOperationsRead']
+EXEC = ('projects/622594431096/locations/southamerica-west1/workflows/bvl-gold-t22-cierre-002/executions/'
+        'bad7733f-9d1d-455e-af4f-7eea920f6382')
+ARG = {"attempt_id": "gold-t22-20261129T220000Z", "run_id": "bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z",
+       "stage": "bigquery"}
+RESULT = {"attempt_id": ARG["attempt_id"], "automatic_release": False, "automatic_retry": False,
+          "ml_execution_allowed": False, "run_id": ARG["run_id"], "status": "BLOCK_AND_RECOVER",
+          "visible_as_production": False}
+
+
+def checkpoint(tmp_path, extra=()):
+    out = tmp_path / "cierre_productivo_002"
+    out.mkdir()
+    for n in ALLOWED_002:
+        (out / n).write_text("{}")
+    (out / WORKFLOW_002[0]).write_text(json.dumps({"workflow": "bvl-gold-t22-cierre-002", "stage": "bigquery",
+                                                   "job": "bvl-f8-002-bigquery"}))
+    (out / WORKFLOW_002[1]).write_text(json.dumps({"name": EXEC, "argument": json.dumps(ARG), "state": "ACTIVE"}))
+    (out / WORKFLOW_002[2]).write_text(json.dumps({"name": EXEC, "argument": json.dumps(ARG), "state": "SUCCEEDED",
+                                                   "result": json.dumps(RESULT)}))
+    for t in TAGS:
+        row = {"kind": "project", "resource": "bvl-analytics-2026", "sa": "x", "role": "r",
+               "condition": f"^@^title=F8Close002{t}@expression=(true) && request.time < timestamp('2026-11-30T01:36:00Z')"}
+        for k in ("intent", "applied"):
+            (out / f"iam_{k}_{t}.json").write_text(json.dumps(row))
+    (out / "error_20261129T224227.txt").write_text(
+        "CalledProcessError: Command '['gcloud', 'run', 'jobs', 'add-iam-policy-binding']' returned non-zero exit status 2.")
+    (out / "error_20261129T230600.txt").write_text("RuntimeError: Workflow no confirma job")
+    (out / "error_20261130T020000.txt").write_text("RuntimeError: Evidencia posterior inesperada: no reenviar")
+    for n in extra:
+        (out / n).write_text("{}")
+    return out
+
+
+def cargar_recover(out):
+    def need(ok, msg):
+        if not ok:
+            raise RuntimeError(msg)
+    ns = {"re": re, "json": json, "OUT": out, "need": need, "PREVIOUS_GRANTS": {}, "PREVIOUS_EXPIRY": None}
+    exec(funcion("recover_deploy_failure"), ns)
+    return ns
+
+
+def test_arranque_con_inventario_real_del_checkpoint(tmp_path):
+    ns = cargar_recover(checkpoint(tmp_path))
+    assert ns["recover_deploy_failure"]() is True
+    assert ns["PREVIOUS_EXPIRY"] == "2026-11-30T01:36:00Z" and set(ns["PREVIOUS_GRANTS"]) == set(TAGS)
+
+
+def test_arranque_rechaza_evidencia_desconocida(tmp_path):
+    ns = cargar_recover(checkpoint(tmp_path, extra=["transferir_job.json"]))
+    with pytest.raises(RuntimeError, match="Evidencia posterior inesperada"):
+        ns["recover_deploy_failure"]()
+
+
+def test_arranque_exige_los_tres_archivos_del_workflow(tmp_path):
+    out = checkpoint(tmp_path)
+    (out / WORKFLOW_002[2]).unlink()
+    with pytest.raises(RuntimeError, match="incompleta"):
+        cargar_recover(out)["recover_deploy_failure"]()
+
+
+def ejecutar_wf_hist(out, wx):
+    def need(ok, msg):
+        if not ok:
+            raise RuntimeError(msg)
+    ns = {"json": json, "OUT": out, "need": need, "WF": "bvl-gold-t22-cierre-002", "run": ARG["run_id"],
+          "att": ARG["attempt_id"], "wx": wx}
+    exec(GEN.WF_HIST, ns)
+
+
+WX_REAL = {"executions": [{"name": EXEC, "state": "SUCCEEDED", "status": {}, "startTime": "2026-11-29T23:05:22Z"}]}
+
+
+def test_workflow_historico_real_valido(tmp_path):
+    ejecutar_wf_hist(checkpoint(tmp_path), WX_REAL)
+    assert GEN.WF_HIST.strip().splitlines()[0] in SCRIPT.replace("\n        ", "\n")
+
+
+@pytest.mark.parametrize("archivo,cambio,msg", [
+    (0, {"workflow": "otro", "stage": "bigquery", "job": "bvl-f8-002-bigquery"}, "Intencion"),
+    (1, {"name": EXEC.replace("bad7733f", "ffff7733f"), "argument": json.dumps(ARG)}, "Envio"),
+    (2, {"name": EXEC, "argument": json.dumps(ARG), "state": "FAILED", "result": json.dumps(RESULT)}, "Terminal"),
+    (2, {"name": EXEC, "argument": json.dumps({**ARG, "stage": "transferir"}), "state": "SUCCEEDED",
+         "result": json.dumps(RESULT)}, "Argumento"),
+])
+def test_workflow_historico_rechaza_alteraciones(tmp_path, archivo, cambio, msg):
+    out = checkpoint(tmp_path)
+    (out / WORKFLOW_002[archivo]).write_text(json.dumps(cambio))
+    with pytest.raises(RuntimeError, match=msg):
+        ejecutar_wf_hist(out, WX_REAL)
+
+
+def test_workflow_historico_rechaza_otra_ejecucion(tmp_path):
+    otra = {"executions": [*WX_REAL["executions"], {"name": EXEC[:-4] + "0000", "state": "ACTIVE"}]}
+    with pytest.raises(RuntimeError, match="distintas de la historica"):
+        ejecutar_wf_hist(checkpoint(tmp_path), otra)
