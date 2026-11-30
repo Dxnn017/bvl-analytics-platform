@@ -421,12 +421,68 @@ def jobterminal(jid):
     need(x.get('completionTime') and int(x.get('succeededCount',0))==1 and int(x.get('failedCount',0))==0 and int(x.get('runningCount',0))==0,'Job no exitoso: '+jid)
     return x
 
+def run_iam(jid,accion,member,role,condition):
+    """IAM de Cloud Run Job por REST v2 con politica version 3 (condiciones temporales) y verificacion."""
+    need(accion in ('add','remove') and condition.startswith('^@^title=') and '@expression=' in condition,'IAM Cloud Run invalido')
+    title,expr=condition[len('^@^title='):].split('@expression=',1)
+    need(member=='serviceAccount:'+ORCH and role=='roles/run.invoker' and title.startswith('F8Close002'),'IAM Cloud Run fuera de alcance')
+    m=re.fullmatch(r"request\.time < timestamp\('([^']+)'\)",expr);need(m is not None,'Condicion IAM Cloud Run no temporal')
+    if accion=='add':need(datetime.now(timezone.utc)<datetime.fromisoformat(m.group(1).replace('Z','+00:00')),'Condicion IAM Cloud Run vencida')
+    url=RH+'/'+JROOT+'/'+jid;cond={'title':title,'expression':expr}
+    def leer():return api('GET',url+':getIamPolicy',params={'options.requestedPolicyVersion':3})
+    def es(b):return b.get('role')==role and b.get('condition')==cond
+    pol=leer();binds=[dict(b) for b in pol.get('bindings',[])]
+    if accion=='add':
+        if not any(es(b) and member in b.get('members',[]) for b in binds):binds.append({'role':role,'members':[member],'condition':cond})
+    else:
+        nuevos=[]
+        for b in binds:
+            if es(b):
+                ms=[x for x in b.get('members',[]) if x!=member]
+                if ms:nuevos.append({**b,'members':ms})
+            else:nuevos.append(b)
+        binds=nuevos
+    politica={'version':3,'bindings':binds}
+    if pol.get('etag'):politica['etag']=pol['etag']
+    api('POST',url+':setIamPolicy',json={'policy':politica})
+    despues=leer();presente=any(es(b) and member in b.get('members',[]) for b in despues.get('bindings',[]))
+    need(presente==(accion=='add'),'Politica IAM Cloud Run no verificada: '+jid+' '+accion)
+    otros=lambda p:sorted(json.dumps(b,sort_keys=True) for b in p.get('bindings',[]) if not es(b))
+    need(otros(despues)==otros(pol),'setIamPolicy altero otros bindings: '+jid)
+    log('IAM_CLOUD_RUN',accion,jid,title)
+    return despues
+
+def retirar_recovery02():
+    """Retira y verifica los permisos temporales concedidos para la recuperacion BigQuery 02."""
+    patron=re.compile(r'(?i)(recovery|recuperacion|rec)[_-]?0?2')
+    fuentes=[('project',P,['projects']),('bucket','gs://bvl26-control-7f3a9c',['storage','buckets']),('bucket','gs://bvl26-gold-7f3a9c',['storage','buckets'])]
+    def encontrados():
+        out=[]
+        for kind,res,base in fuentes:
+            pol=json.loads(gc(*base,'get-iam-policy',res,'--format=json'))
+            for b in pol.get('bindings',[]):
+                t=(b.get('condition') or {}).get('title','')
+                for mbr in b.get('members',[]):
+                    if mbr=='serviceAccount:'+BQSA and patron.search(t):out.append((kind,res,base,mbr,b['role'],b['condition']))
+        return out
+    lista=encontrados()
+    if not lista:
+        confirm('No se encontraron bindings Recovery02 de sa-bvl-bigquery (titulo con recovery/recuperacion 02). Verifique manualmente.','SIN_PERMISOS_RECOVERY02')
+        return []
+    for x in lista:log('PERMISO_RECOVERY02',x[1],x[4],x[5].get('title'))
+    confirm(f'Se retiraran {len(lista)} permisos Recovery02 de sa-bvl-bigquery.','RETIRAR_RECOVERY02')
+    for kind,res,base,mbr,ro,cond in lista:
+        gc(*base,'remove-iam-policy-binding',res,'--member='+mbr,'--role='+ro,'--condition=^@^title='+cond['title']+'@expression='+cond['expression'])
+    need(not encontrados(),'Permisos Recovery02 no retirados')
+    save('recovery02_permisos_retirados.json',[{'recurso':x[1],'rol':x[4],'condicion':x[5]} for x in lista])
+    log('PERMISOS_RECOVERY02_RETIRADOS',len(lista));return lista
+
 def runjob(stage,jid,workflow=True):
     need(datetime.now(timezone.utc)<datetime.fromisoformat(EXPIRY.replace('Z','+00:00')),'Permisos temporales vencidos')
     if workflow:
         # Una ejecucion supervisada por etapa, con el workflow original, sin retries.
         rc=iam_condition('F8Close002'+stage+'Run',f"request.time < timestamp('{EXPIRY}')")
-        gc('run','jobs','add-iam-policy-binding',jid,'--region='+R,'--member=serviceAccount:'+ORCH,'--role=roles/run.invoker','--condition='+rc)
+        run_iam(jid,'add','serviceAccount:'+ORCH,'roles/run.invoker',rc)
         time.sleep(45)
         save(stage+'_workflow_intent.json',{'workflow':WF,'stage':stage,'job':jid})
         r=api('POST',WH+'/'+WROOT+WF+'/executions',json={'argument':json.dumps({'run_id':CTX['run_id'],'attempt_id':CTX['attempt_id'],'stage':stage})});save(stage+'_workflow_submission.json',r)
@@ -439,7 +495,7 @@ def runjob(stage,jid,workflow=True):
         op=api('POST',RH+'/'+JROOT+'/'+jid+':run',json={});save(stage+'_run_submission.json',op);wait_op(RH,op,stage+'_run',1850)
     x=jobterminal(jid);save(stage+'_execution_verified.json',x)
     if workflow:
-        for role_ in ('roles/run.invoker',):gc('run','jobs','remove-iam-policy-binding',jid,'--region='+R,'--member=serviceAccount:'+ORCH,'--role='+role_,'--condition='+rc)
+        run_iam(jid,'remove','serviceAccount:'+ORCH,'roles/run.invoker',rc)
     return x
 
 def stagejob(stage,sa,files,physical=None):
@@ -552,11 +608,24 @@ def main():
         need(json.loads((OUT/'scope.json').read_text())==scope and json.loads((OUT/'inventory.json').read_text())==INV,'Candidato o alcance previo diferente')
         need((OUT/'adapter.py').read_bytes()==ADAPTER_002.encode() and (OUT/'bootstrap.py').read_bytes()==BOOT_002.encode() and (OUT/'gold_workflow.yaml').read_bytes()==WORKFLOW.encode(),'Codigo previo diferente')
         need(enc(json.loads((OUT/'preflight.json').read_text()))==enc({'params':p,'context':context,'configs':configs}),'Configuracion BigQuery previa diferente')
-        EXPIRY=PREVIOUS_EXPIRY; TERMINAL={}
-        need(datetime.now(timezone.utc)<datetime.fromisoformat(EXPIRY.replace('Z','+00:00')),'Permisos anteriores vencidos; no renovar implicitamente')
-        for tag,row in PREVIOUS_GRANTS.items():
-            need(policy_has(row),'Permiso previo no vigente: '+tag)
-            GRANTS.append(row)
+        NUEVO=os.environ.get('BVL_F8_RENOVAR_HASTA','').strip()
+        need(re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z',NUEVO) is not None,'Defina BVL_F8_RENOVAR_HASTA (UTC, YYYY-MM-DDTHH:MM:SSZ)')
+        ahora=datetime.now(timezone.utc);nuevo_dt=datetime.fromisoformat(NUEVO.replace('Z','+00:00'))
+        need(ahora+timedelta(minutes=30)<=nuevo_dt<=ahora+timedelta(hours=8),'Vencimiento renovado fuera de 30 min a 8 h')
+        EXPIRY=NUEVO; TERMINAL={}
+        REN=ROOT/'renovacion_bloque4';REN.mkdir(exist_ok=True)
+        confirm(f'Se renovaran {len(PREVIOUS_GRANTS)} permisos operativos con el mismo alcance (vencian {PREVIOUS_EXPIRY}) hasta {NUEVO}.','RENOVAR_PERMISOS')
+        for tag,row in sorted(PREVIOUS_GRANTS.items()):
+            viejo=row['condition'];nueva=viejo.replace("timestamp('"+PREVIOUS_EXPIRY+"')","timestamp('"+NUEVO+"')")
+            need(nueva!=viejo and nueva.count(NUEVO)==1 and nueva.replace(NUEVO,PREVIOUS_EXPIRY)==viejo,'Condicion IAM no renovable: '+tag)
+            nrow={**row,'condition':nueva}
+            (REN/('iam_intent_'+tag+'.json')).write_bytes(enc(nrow))
+            base_cmd={'project':['projects'],'bucket':['storage','buckets'],'account':['iam','service-accounts']}[row['kind']]
+            if policy_has(row):gc(*base_cmd,'remove-iam-policy-binding',row['resource'],'--member=serviceAccount:'+row['sa'],'--role='+row['role'],'--condition='+viejo)
+            if not policy_has(nrow):gc(*base_cmd,'add-iam-policy-binding',row['resource'],'--member=serviceAccount:'+row['sa'],'--role='+row['role'],'--condition='+nueva)
+            need(policy_has(nrow),'Permiso renovado no aplicado: '+tag)
+            (REN/('iam_applied_'+tag+'.json')).write_bytes(enc(nrow))
+            GRANTS.append(nrow);log('PERMISO_RENOVADO',tag,NUEVO)
         WF='bvl-gold-t22-cierre-002'
         env=json.loads((OUT/'gold_workflow_env.yaml').read_text())
         expected_env={'GOLD_REMOTE_ENABLED':'true','GOLD_RUN_ID':run,'GOLD_ATTEMPT_ID':att,'GOLD_EXECUTOR_IMAGE':GOLD_IMAGE,'JOB_EXCLUSION':'bvl-gold-exclusion-'+att[-16:].lower(),**{'JOB_'+st.upper():'bvl-f8-002-'+st for st in ('bigquery','transferir','registro','etiquetas','reconciliar','persistir')}}
@@ -603,6 +672,11 @@ def main():
         confirm('Se ejecutaran BigQuery, publicacion Gold y dos batches ML con autorizaciones separadas. Permisos temporales limitados. Puede consumir credito GCP. Se conservara el claim.','CERRAR_F8_BLOQUE4')
         # BigQuery cerrado por la recuperacion 02 (RECONCILE y VERIFY_COMMIT); no se ejecuta de nuevo.
         rec02,rec02raw=obj(AUDIT+'recoveries/bigquery/02/receipt.json');rec02d=json.loads(rec02raw)
+        need(rec02['generation']=='1796002251032265' and rec02['sha256']=='fec8dbe44c3e64e11e69131a4c813ffda7e4b36be89a96b46b79dc00fa605e44','Recibo recuperacion 02 distinto del acreditado')
+        std02,_=obj(AUDIT+'remote_jobs/bigquery/receipt.json')
+        need(std02['generation']=='1796002251432973' and std02['sha256']=='44eebf057f348a1de6e8dc3abfef822c95b99d71a24654ba5498d4cf5ca0a66d','Recibo estandar BigQuery distinto del acreditado')
+        need(not blob(client(),AUDIT+'recoveries/bigquery/02/error.json').exists(retry=None),'Recuperacion 02 con error')
+        need(obj(AUDIT+'remote_jobs/bigquery/claim.json')[0]['generation']=='1795993531436124','Claim original alterado')
         need(rec02d['schema_version']=='BVL-F8-BIGQUERY-RECOVERY-RECEIPT-v2' and rec02d['load_reused'] and rec02d['merge_reused'] and rec02d['result']['status']=='SEQUENCE_VALIDATED_CANDIDATE','Recuperacion 02 no acreditada')
         prefix=AUDIT+'remote_jobs/bigquery/'
         cr,cb=obj(prefix+'claim.json');rr,rb=obj(prefix+'receipt.json');r=json.loads(rb);c=json.loads(cb)
@@ -655,7 +729,7 @@ with tempfile.TemporaryDirectory() as d:
         need(not blob(client(),LOCK).exists(retry=None) and jsonref(e['claim'])==claim,'Liberacion no verificada');relr,relraw=obj(AUDIT+'release/release_receipt.json');need(json.loads(relraw)['status']=='GOLD_LOCK_RELEASED_CLAIM_PRESERVED','Recibo de liberacion distinto')
         log('RESERVA_GOLD_LIBERADA_CLAIM_CONSERVADO')
         finish_ml(rel,mlman,final,orf,osf,dp,regref,new)
-        no_active();revoke();save('CIERRE_FASE8.json',{'status':'FASE_8_CERRADA_SUPERVISADA_OK','gold_result':orf,'gold_signature':osf,'gold_registry':regref,'release_receipt':relr,'ml_result':ML_FINAL,'gold_total':110255,'gold_batch':batch,'workflow_gold':WF,'execution_mode':'SUPERVISADO','eventarc_automatic_activation':False})
+        no_active();retirar_recovery02();revoke();save('CIERRE_FASE8.json',{'status':'FASE_8_CERRADA_SUPERVISADA_OK','gold_result':orf,'gold_signature':osf,'gold_registry':regref,'release_receipt':relr,'ml_result':ML_FINAL,'gold_total':110255,'gold_batch':batch,'workflow_gold':WF,'execution_mode':'SUPERVISADO','eventarc_automatic_activation':False})
         log('FASE_8_CERRADA_SUPERVISADA_OK',OUT/'CIERRE_FASE8.json')
 
 def fingerprint(uri):
@@ -738,7 +812,10 @@ def finish_ml(rel,manifest,final,orf,osf,dp,regref,new):
         for jid in res['jobs']:
             job=bqc().get_job(jid);need(job.state=='DONE' and not job.error_result,'Job ML no terminal '+jid)
         return rr,res,pr,rep
-    ml_auth('procesar');r,res,p,rep=execute('procesar');fp=fingerprint(rep['predicciones_uri']);need(fp==rep['huella_predicciones'] and fp==res['huella_predicciones'] and fp['objetos']>0,'Checkpoint ML distinto')
+    confirm('Se FIRMARA con KMS Quality la autorizacion ML de PROCESAMIENTO (etapa ml, sin escritura final).','FIRMAR_ML_PROCESAR')
+    ml_auth('procesar')
+    confirm('Se EJECUTARA el batch ML de PROCESAMIENTO en Dataproc Serverless (consume credito).','EJECUTAR_ML_PROCESAR')
+    r,res,p,rep=execute('procesar');fp=fingerprint(rep['predicciones_uri']);need(fp==rep['huella_predicciones'] and fp==res['huella_predicciones'] and fp['objetos']>0,'Checkpoint ML distinto')
     mod=fingerprint(mp);need(mod['objetos']>0 and rep['modelo']['huella']==mod,'Modelo ML no acreditado')
     bt=bqc();count=bt.get_table(res['staging']).num_rows;need(count>0 and bt.get_table(res['registro']).num_rows==1,'Staging ML incompatible')
     # Revoke Spark temporary writes before fixing checkpoint for final publication.
@@ -746,8 +823,11 @@ def finish_ml(rel,manifest,final,orf,osf,dp,regref,new):
         if x['kind']=='bucket' and 'MLTemp' in x['condition']:
             gc('storage','buckets','remove-iam-policy-binding',x['resource'],'--member=serviceAccount:'+x['sa'],'--role='+x['role'],'--condition='+x['condition']);GRANTS.remove(x)
     log('ML_PROCESADO_OK | predicciones:',count,'| modelo:',mp)
-    cp={'attempt_id':attempts['procesar'],'result':r,'reporte':p,'predicciones':fp};ml_auth('publicar',cp)
+    cp={'attempt_id':attempts['procesar'],'result':r,'reporte':p,'predicciones':fp}
+    confirm('Se FIRMARA con KMS Quality la autorizacion ML de PUBLICACION del checkpoint '+attempts['procesar']+' (escritura final).','FIRMAR_ML_PUBLICAR')
+    ml_auth('publicar',cp)
     grant('project',P,MLSA,role('bvlBqFinalWriter'),bqexpr([('gold_analytics','ml_predicciones_riesgo'),('gold_analytics','ml_corridas_registro')]),'MLFinalWrite');time.sleep(90)
+    confirm('Se EJECUTARA el batch ML de PUBLICACION (MERGE final en gold_analytics.ml_*).','EJECUTAR_ML_PUBLICAR')
     rr,published,pp,preport=execute('publicar');need(published['predicciones_uri']==res['predicciones_uri'] and fingerprint(rep['predicciones_uri'])==fp and fingerprint(mp)==mod,'Publicacion ML distinta del checkpoint')
     bt=bqc();need(bt.get_table(f'{P}.gold_analytics.ml_predicciones_riesgo').num_rows==count and bt.get_table(f'{P}.gold_analytics.ml_corridas_registro').num_rows==1,'Conteo ML final distinto')
     # Independent read-only duplicate and run reconciliation. Use deterministic single query and a bounded scan.

@@ -1,0 +1,50 @@
+{
+  "allowed_new_operations": [
+    "reconcile",
+    "verify_commit"
+  ],
+  "attempt_id": "gold-t22-20261129T220000Z",
+  "batch_id": "bvl-gold-t21-20261129-002",
+  "executor_commit": "f74812e2f5ec626e6ada90990094d02645b7013a",
+  "job_ids": {
+    "load": "bvl_t21_load_ef5f0a905203bcebee71ca21165696d46b44250c47d53eb6971b10bf5375b1cd",
+    "merge": "bvl_t21_merge_38d2fbcb96b900a78b4b3df570f86d489969440642cb68186391a3d18e7ed58b",
+    "precheck": "bvl_t21_precheck_c9c041fd0d6cc63dd2fb533f40eaf985c4800cef0942000e62d1a33330c0c035",
+    "reconcile": "bvl_t21_reconcile_c0ab3a2669b7aa6896e7a035b88f3124c7a1b477c72c44f9431a060cadee8c00",
+    "verify_commit": "bvl_t21_verify_commit_94ea197dbf5bd148ce75ca082c51d993984a33853bc9086baaefd76483b017b2"
+  },
+  "original_claim": {
+    "generation": "1795993531436124",
+    "sha256": "43cc7a051b317eebe6dded3969151c4290dbd56ede951534ccecddb98f215289",
+    "size_bytes": 319,
+    "uri": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/remote_jobs/bigquery/claim.json"
+  },
+  "previous_recovery": {
+    "claim": {
+      "generation": "1795995097634877",
+      "sha256": "15906ffa9be80430354ad20abbb31151b326224701661b06aedddd4fe9615e33",
+      "size_bytes": 1555,
+      "uri": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/recoveries/bigquery/01/claim.json"
+    },
+    "error": {
+      "generation": "1795995105534338",
+      "sha256": "a4f9cf3c23c6816330bc376027571367d541584c24ed3f09b3d2dfe628d7ca6f",
+      "size_bytes": 131399,
+      "uri": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/recoveries/bigquery/01/error.json"
+    }
+  },
+  "recovered_operations": [
+    "load",
+    "precheck",
+    "merge"
+  ],
+  "recovery_input": {
+    "generation": "1796001942411393",
+    "sha256": "935a7ce5ce2dd044de114278083f27004d78bd9846ba4c847893d256333bea8b",
+    "size_bytes": 7351,
+    "uri": "gs://bvl26-control-7f3a9c/authorizations/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/cierre_productivo/recovery/bigquery-02/recovery_authorization.json"
+  },
+  "repeat_load_allowed": false,
+  "repeat_merge_allowed": false,
+  "run_id": "bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z"
+}

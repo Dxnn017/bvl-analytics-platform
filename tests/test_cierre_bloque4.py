@@ -1,0 +1,191 @@
+"""Pruebas del script de cierre Bloque 4 generado desde el script de Lizeth (sin GCP).
+
+Si el script original de Lizeth no esta disponible (BVL_SCRIPT_LIZ), se valida el generado del repo.
+"""
+import ast
+import copy
+import hashlib
+import importlib.util
+import json
+import os
+import re
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+RAIZ = Path(__file__).resolve().parents[1]
+DIR = RAIZ / "ops/cierre_gold_bloque4"
+SCRIPT = (DIR / "cerrar_fase8_002_bloque4.py").read_text(encoding="utf-8")
+spec = importlib.util.spec_from_file_location("gen_b4", DIR / "generar_cierre_bloque4.py")
+GEN = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(GEN)
+
+
+def funcion(nombre):
+    arbol = ast.parse(SCRIPT)
+    nodo = next(n for n in arbol.body if isinstance(n, ast.FunctionDef) and n.name == nombre)
+    return ast.get_source_segment(SCRIPT, nodo)
+
+
+@pytest.mark.skipif(not os.getenv("BVL_SCRIPT_LIZ"), reason="script original de Lizeth no disponible")
+def test_regenera_identico():
+    texto = GEN.generar(Path(os.environ["BVL_SCRIPT_LIZ"]).read_text(encoding="utf-8"))
+    assert texto == SCRIPT
+
+
+def test_compila():
+    compile(SCRIPT, "cerrar_fase8_002_bloque4.py", "exec")
+
+
+def test_sin_gcloud_run_iam_con_condition():
+    assert "gc('run','jobs','add-iam-policy-binding'" not in SCRIPT
+    assert "gc('run','jobs','remove-iam-policy-binding'" not in SCRIPT
+    rj = funcion("runjob")
+    assert "run_iam(jid,'add'" in rj and "run_iam(jid,'remove'" in rj
+
+
+def test_no_ejecuta_bigquery_y_fija_recibos():
+    assert "runjob('bigquery'" not in SCRIPT
+    for v in (GEN.REC02_GEN, GEN.REC02_SHA, GEN.STD02_GEN, GEN.STD02_SHA, GEN.CLAIM_GEN):
+        assert v in SCRIPT
+    assert "Recuperacion 02 con error" in SCRIPT
+
+
+def test_confirmaciones_ml_en_orden():
+    orden = ["FIRMAR_ML_PROCESAR", "ml_auth('procesar')", "EJECUTAR_ML_PROCESAR", "execute('procesar')",
+             "FIRMAR_ML_PUBLICAR", "ml_auth('publicar',cp)", "EJECUTAR_ML_PUBLICAR", "execute('publicar')"]
+    pos = [SCRIPT.index(x, SCRIPT.index("def finish_ml")) for x in orden]
+    assert pos == sorted(pos)
+
+
+def test_renovacion_y_retiro_recovery02_antes_de_revoke():
+    assert "BVL_F8_RENOVAR_HASTA" in SCRIPT and "RENOVAR_PERMISOS" in SCRIPT
+    assert "retirar_recovery02();revoke()" in SCRIPT
+
+
+def test_adapter_v2_solo_en_etapas_nuevas():
+    assert "sha(BOOT_002.encode())=='" + GEN.BOOT_002_SHA in SCRIPT
+    assert "BOOT_002,'bigquery'" in SCRIPT
+
+
+# ------------------------------------------------------------- run_iam (REST v3) con API simulada
+
+ORCH = "sa-bvl-orchestrator@bvl-analytics-2026.iam.gserviceaccount.com"
+
+
+class API:
+    def __init__(self, bindings):
+        self.pol = {"version": 1, "etag": "e1", "bindings": bindings}
+        self.sets = []
+
+    def __call__(self, method, url, **kw):
+        if url.endswith(":getIamPolicy"):
+            assert kw["params"] == {"options.requestedPolicyVersion": 3}
+            return copy.deepcopy(self.pol)
+        assert url.endswith(":setIamPolicy")
+        p = kw["json"]["policy"]
+        assert p["version"] == 3 and p["etag"] == self.pol["etag"]
+        self.sets.append(p)
+        self.pol = {**copy.deepcopy(p), "etag": "e%d" % (len(self.sets) + 1)}
+        return self.pol
+
+
+def cargar_run_iam(api):
+    ns = {"re": re, "json": json, "datetime": datetime, "timezone": timezone, "api": api,
+          "ORCH": ORCH, "RH": "https://run.googleapis.com/v2", "JROOT": "projects/p/locations/r/jobs",
+          "log": lambda *a: None}
+
+    def need(ok, msg):
+        if not ok:
+            raise RuntimeError(msg)
+    ns["need"] = need
+    exec(funcion("run_iam"), ns)
+    return ns["run_iam"]
+
+
+def cond(minutos=60, titulo="F8Close002transferirRun"):
+    t = (datetime.now(timezone.utc) + timedelta(minutes=minutos)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return f"^@^title={titulo}@expression=request.time < timestamp('{t}')"
+
+
+OTRO = {"role": "roles/run.developer", "members": ["user:x@y.z"]}
+
+
+def test_run_iam_agrega_y_retira_conservando_otros():
+    api = API([OTRO])
+    run_iam = cargar_run_iam(api)
+    c = cond()
+    p = run_iam("bvl-f8-002-transferir", "add", "serviceAccount:" + ORCH, "roles/run.invoker", c)
+    b = [x for x in p["bindings"] if x["role"] == "roles/run.invoker"][0]
+    assert b["members"] == ["serviceAccount:" + ORCH] and b["condition"]["title"] == "F8Close002transferirRun"
+    assert OTRO in p["bindings"]
+    p = run_iam("bvl-f8-002-transferir", "remove", "serviceAccount:" + ORCH, "roles/run.invoker", c)
+    assert p["bindings"] == [OTRO] and len(api.sets) == 2
+
+
+def test_run_iam_idempotente():
+    api = API([OTRO])
+    run_iam = cargar_run_iam(api)
+    c = cond()
+    run_iam("j", "add", "serviceAccount:" + ORCH, "roles/run.invoker", c)
+    run_iam("j", "add", "serviceAccount:" + ORCH, "roles/run.invoker", c)
+    assert sum(1 for b in api.pol["bindings"] if b["role"] == "roles/run.invoker") == 1
+
+
+@pytest.mark.parametrize("member,role,c,msg", [
+    ("serviceAccount:otra@x.iam.gserviceaccount.com", "roles/run.invoker", None, "fuera de alcance"),
+    (None, "roles/run.admin", None, "fuera de alcance"),
+    (None, "roles/run.invoker", "^@^title=Otro@expression=request.time < timestamp('2099-01-01T00:00:00Z')", "fuera de alcance"),
+    (None, "roles/run.invoker", "^@^title=F8Close002x@expression=true", "no temporal"),
+    (None, "roles/run.invoker", "VENCIDA", "vencida"),
+])
+def test_run_iam_rechaza(member, role, c, msg):
+    api = API([])
+    run_iam = cargar_run_iam(api)
+    c = cond(-5) if c == "VENCIDA" else (c or cond())
+    with pytest.raises(RuntimeError, match=msg):
+        run_iam("j", "add", member or "serviceAccount:" + ORCH, role, c)
+    assert api.sets == []
+
+
+def test_run_iam_detecta_politica_no_aplicada():
+    class Ignora(API):
+        def __call__(self, method, url, **kw):
+            if url.endswith(":setIamPolicy"):
+                return self.pol
+            return super().__call__(method, url, **kw)
+    with pytest.raises(RuntimeError, match="no verificada"):
+        cargar_run_iam(Ignora([]))("j", "add", "serviceAccount:" + ORCH, "roles/run.invoker", cond())
+
+
+# ------------------------------------------------------------- retiro Recovery02 con gcloud simulado
+
+def test_retirar_recovery02():
+    bq = "serviceAccount:sa-bvl-bigquery@bvl-analytics-2026.iam.gserviceaccount.com"
+    rec = {"role": "roles/storage.objectViewer", "members": [bq],
+           "condition": {"title": "BQRecovery02Read", "expression": "request.time < timestamp('2026-11-30T09:30:00Z')"}}
+    ajeno = {"role": "roles/storage.objectViewer", "members": [bq], "condition": {"title": "F8Close002BQRead", "expression": "x"}}
+    estado = {"projects": [], "gs://bvl26-control-7f3a9c": [rec, ajeno], "gs://bvl26-gold-7f3a9c": []}
+    llamadas, guardado, confirmados = [], {}, []
+
+    def gc(*a):
+        llamadas.append(a)
+        if "get-iam-policy" in a:
+            clave = "projects" if a[0] == "projects" else a[-2]
+            return json.dumps({"bindings": estado[clave]})
+        assert "remove-iam-policy-binding" in a
+        estado[a[a.index("remove-iam-policy-binding") + 1]].remove(rec)
+        return ""
+
+    def need(ok, msg):
+        if not ok:
+            raise RuntimeError(msg)
+    ns = {"re": re, "json": json, "gc": gc, "need": need, "log": lambda *a: None, "P": "bvl-analytics-2026",
+          "BQSA": "sa-bvl-bigquery@bvl-analytics-2026.iam.gserviceaccount.com",
+          "confirm": lambda t, w: confirmados.append(w), "save": lambda n, d: guardado.update({n: d})}
+    exec(funcion("retirar_recovery02"), ns)
+    out = ns["retirar_recovery02"]()
+    assert len(out) == 1 and confirmados == ["RETIRAR_RECOVERY02"]
+    assert estado["gs://bvl26-control-7f3a9c"] == [ajeno]
+    assert "recovery02_permisos_retirados.json" in guardado

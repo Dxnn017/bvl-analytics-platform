@@ -105,8 +105,131 @@ def generar(origen: str) -> str:
         "        rec02,rec02raw=obj(AUDIT+'recoveries/bigquery/02/receipt.json');rec02d=json.loads(rec02raw)\n"
         "        need(rec02d['schema_version']=='BVL-F8-BIGQUERY-RECOVERY-RECEIPT-v2' and rec02d['load_reused'] and rec02d['merge_reused'] and rec02d['result']['status']=='SEQUENCE_VALIDATED_CANDIDATE','Recuperacion 02 no acreditada')\n")
     rep("CERRAR_F8')", "CERRAR_F8_BLOQUE4')")
+
+    # 5. Renovacion controlada de los 16 permisos operativos previos (PREVIOUS_EXPIRY vencido).
+    #    Mismo alcance exacto; solo cambia el timestamp. Vencimiento explicito, confirmacion escrita,
+    #    evidencia en ROOT/renovacion_bloque4/ y retiro al final con revoke() (usa GRANTS).
+    rep("        EXPIRY=PREVIOUS_EXPIRY; TERMINAL={}\n"
+        "        need(datetime.now(timezone.utc)<datetime.fromisoformat(EXPIRY.replace('Z','+00:00')),'Permisos anteriores vencidos; no renovar implicitamente')\n"
+        "        for tag,row in PREVIOUS_GRANTS.items():\n"
+        "            need(policy_has(row),'Permiso previo no vigente: '+tag)\n"
+        "            GRANTS.append(row)\n",
+        "        NUEVO=os.environ.get('BVL_F8_RENOVAR_HASTA','').strip()\n"
+        "        need(re.fullmatch(r'\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z',NUEVO) is not None,'Defina BVL_F8_RENOVAR_HASTA (UTC, YYYY-MM-DDTHH:MM:SSZ)')\n"
+        "        ahora=datetime.now(timezone.utc);nuevo_dt=datetime.fromisoformat(NUEVO.replace('Z','+00:00'))\n"
+        "        need(ahora+timedelta(minutes=30)<=nuevo_dt<=ahora+timedelta(hours=8),'Vencimiento renovado fuera de 30 min a 8 h')\n"
+        "        EXPIRY=NUEVO; TERMINAL={}\n"
+        "        REN=ROOT/'renovacion_bloque4';REN.mkdir(exist_ok=True)\n"
+        "        confirm(f'Se renovaran {len(PREVIOUS_GRANTS)} permisos operativos con el mismo alcance (vencian {PREVIOUS_EXPIRY}) hasta {NUEVO}.','RENOVAR_PERMISOS')\n"
+        "        for tag,row in sorted(PREVIOUS_GRANTS.items()):\n"
+        "            viejo=row['condition'];nueva=viejo.replace(\"timestamp('\"+PREVIOUS_EXPIRY+\"')\",\"timestamp('\"+NUEVO+\"')\")\n"
+        "            need(nueva!=viejo and nueva.count(NUEVO)==1 and nueva.replace(NUEVO,PREVIOUS_EXPIRY)==viejo,'Condicion IAM no renovable: '+tag)\n"
+        "            nrow={**row,'condition':nueva}\n"
+        "            (REN/('iam_intent_'+tag+'.json')).write_bytes(enc(nrow))\n"
+        "            base_cmd={'project':['projects'],'bucket':['storage','buckets'],'account':['iam','service-accounts']}[row['kind']]\n"
+        "            if policy_has(row):gc(*base_cmd,'remove-iam-policy-binding',row['resource'],'--member=serviceAccount:'+row['sa'],'--role='+row['role'],'--condition='+viejo)\n"
+        "            if not policy_has(nrow):gc(*base_cmd,'add-iam-policy-binding',row['resource'],'--member=serviceAccount:'+row['sa'],'--role='+row['role'],'--condition='+nueva)\n"
+        "            need(policy_has(nrow),'Permiso renovado no aplicado: '+tag)\n"
+        "            (REN/('iam_applied_'+tag+'.json')).write_bytes(enc(nrow))\n"
+        "            GRANTS.append(nrow);log('PERMISO_RENOVADO',tag,NUEVO)\n")
+    # 6. IAM de Cloud Run Jobs por REST (getIamPolicy/setIamPolicy, politica v3), sin gcloud --condition.
+    rep("def runjob(stage,jid,workflow=True):\n", RUN_IAM + "\ndef runjob(stage,jid,workflow=True):\n")
+    rep("gc('run','jobs','add-iam-policy-binding',jid,'--region='+R,'--member=serviceAccount:'+ORCH,'--role=roles/run.invoker','--condition='+rc)",
+        "run_iam(jid,'add','serviceAccount:'+ORCH,'roles/run.invoker',rc)")
+    rep("for role_ in ('roles/run.invoker',):gc('run','jobs','remove-iam-policy-binding',jid,'--region='+R,'--member=serviceAccount:'+ORCH,'--role='+role_,'--condition='+rc)",
+        "run_iam(jid,'remove','serviceAccount:'+ORCH,'roles/run.invoker',rc)")
+
+    # 4. Recibos de la recuperacion 02 fijados por generacion y SHA-256 acreditados.
+    rep("        rec02,rec02raw=obj(AUDIT+'recoveries/bigquery/02/receipt.json');rec02d=json.loads(rec02raw)\n",
+        "        rec02,rec02raw=obj(AUDIT+'recoveries/bigquery/02/receipt.json');rec02d=json.loads(rec02raw)\n"
+        f"        need(rec02['generation']=='{REC02_GEN}' and rec02['sha256']=='{REC02_SHA}','Recibo recuperacion 02 distinto del acreditado')\n"
+        "        std02,_=obj(AUDIT+'remote_jobs/bigquery/receipt.json')\n"
+        f"        need(std02['generation']=='{STD02_GEN}' and std02['sha256']=='{STD02_SHA}','Recibo estandar BigQuery distinto del acreditado')\n"
+        "        need(not blob(client(),AUDIT+'recoveries/bigquery/02/error.json').exists(retry=None),'Recuperacion 02 con error')\n"
+        f"        need(obj(AUDIT+'remote_jobs/bigquery/claim.json')[0]['generation']=='{CLAIM_GEN}','Claim original alterado')\n")
+
+    # 3. Confirmaciones independientes antes de firmar y de ejecutar cada batch ML.
+    rep("    ml_auth('procesar');r,res,p,rep=execute('procesar');",
+        "    confirm('Se FIRMARA con KMS Quality la autorizacion ML de PROCESAMIENTO (etapa ml, sin escritura final).','FIRMAR_ML_PROCESAR')\n"
+        "    ml_auth('procesar')\n"
+        "    confirm('Se EJECUTARA el batch ML de PROCESAMIENTO en Dataproc Serverless (consume credito).','EJECUTAR_ML_PROCESAR')\n"
+        "    r,res,p,rep=execute('procesar');")
+    rep("cp={'attempt_id':attempts['procesar'],'result':r,'reporte':p,'predicciones':fp};ml_auth('publicar',cp)",
+        "cp={'attempt_id':attempts['procesar'],'result':r,'reporte':p,'predicciones':fp}\n"
+        "    confirm('Se FIRMARA con KMS Quality la autorizacion ML de PUBLICACION del checkpoint '+attempts['procesar']+' (escritura final).','FIRMAR_ML_PUBLICAR')\n"
+        "    ml_auth('publicar',cp)")
+    rep("    rr,published,pp,preport=execute('publicar');",
+        "    confirm('Se EJECUTARA el batch ML de PUBLICACION (MERGE final en gold_analytics.ml_*).','EJECUTAR_ML_PUBLICAR')\n"
+        "    rr,published,pp,preport=execute('publicar');")
+
+    # 7. Retiro verificado de los permisos de la recuperacion 02 antes del revoke final.
+    rep("def runjob(stage,jid,workflow=True):\n", RETIRO_REC02 + "\ndef runjob(stage,jid,workflow=True):\n")
+    rep("        no_active();revoke();save('CIERRE_FASE8.json'", "        no_active();retirar_recovery02();revoke();save('CIERRE_FASE8.json'")
     compile(t, 'cerrar_fase8_002_bloque4.py', 'exec')
     return t
+
+
+REC02_GEN, REC02_SHA = '1796002251032265', 'fec8dbe44c3e64e11e69131a4c813ffda7e4b36be89a96b46b79dc00fa605e44'
+STD02_GEN, STD02_SHA = '1796002251432973', '44eebf057f348a1de6e8dc3abfef822c95b99d71a24654ba5498d4cf5ca0a66d'
+CLAIM_GEN = '1795993531436124'
+
+RUN_IAM = r'''def run_iam(jid,accion,member,role,condition):
+    """IAM de Cloud Run Job por REST v2 con politica version 3 (condiciones temporales) y verificacion."""
+    need(accion in ('add','remove') and condition.startswith('^@^title=') and '@expression=' in condition,'IAM Cloud Run invalido')
+    title,expr=condition[len('^@^title='):].split('@expression=',1)
+    need(member=='serviceAccount:'+ORCH and role=='roles/run.invoker' and title.startswith('F8Close002'),'IAM Cloud Run fuera de alcance')
+    m=re.fullmatch(r"request\.time < timestamp\('([^']+)'\)",expr);need(m is not None,'Condicion IAM Cloud Run no temporal')
+    if accion=='add':need(datetime.now(timezone.utc)<datetime.fromisoformat(m.group(1).replace('Z','+00:00')),'Condicion IAM Cloud Run vencida')
+    url=RH+'/'+JROOT+'/'+jid;cond={'title':title,'expression':expr}
+    def leer():return api('GET',url+':getIamPolicy',params={'options.requestedPolicyVersion':3})
+    def es(b):return b.get('role')==role and b.get('condition')==cond
+    pol=leer();binds=[dict(b) for b in pol.get('bindings',[])]
+    if accion=='add':
+        if not any(es(b) and member in b.get('members',[]) for b in binds):binds.append({'role':role,'members':[member],'condition':cond})
+    else:
+        nuevos=[]
+        for b in binds:
+            if es(b):
+                ms=[x for x in b.get('members',[]) if x!=member]
+                if ms:nuevos.append({**b,'members':ms})
+            else:nuevos.append(b)
+        binds=nuevos
+    politica={'version':3,'bindings':binds}
+    if pol.get('etag'):politica['etag']=pol['etag']
+    api('POST',url+':setIamPolicy',json={'policy':politica})
+    despues=leer();presente=any(es(b) and member in b.get('members',[]) for b in despues.get('bindings',[]))
+    need(presente==(accion=='add'),'Politica IAM Cloud Run no verificada: '+jid+' '+accion)
+    otros=lambda p:sorted(json.dumps(b,sort_keys=True) for b in p.get('bindings',[]) if not es(b))
+    need(otros(despues)==otros(pol),'setIamPolicy altero otros bindings: '+jid)
+    log('IAM_CLOUD_RUN',accion,jid,title)
+    return despues
+'''
+
+RETIRO_REC02 = r'''def retirar_recovery02():
+    """Retira y verifica los permisos temporales concedidos para la recuperacion BigQuery 02."""
+    patron=re.compile(r'(?i)(recovery|recuperacion|rec)[_-]?0?2')
+    fuentes=[('project',P,['projects']),('bucket','gs://bvl26-control-7f3a9c',['storage','buckets']),('bucket','gs://bvl26-gold-7f3a9c',['storage','buckets'])]
+    def encontrados():
+        out=[]
+        for kind,res,base in fuentes:
+            pol=json.loads(gc(*base,'get-iam-policy',res,'--format=json'))
+            for b in pol.get('bindings',[]):
+                t=(b.get('condition') or {}).get('title','')
+                for mbr in b.get('members',[]):
+                    if mbr=='serviceAccount:'+BQSA and patron.search(t):out.append((kind,res,base,mbr,b['role'],b['condition']))
+        return out
+    lista=encontrados()
+    if not lista:
+        confirm('No se encontraron bindings Recovery02 de sa-bvl-bigquery (titulo con recovery/recuperacion 02). Verifique manualmente.','SIN_PERMISOS_RECOVERY02')
+        return []
+    for x in lista:log('PERMISO_RECOVERY02',x[1],x[4],x[5].get('title'))
+    confirm(f'Se retiraran {len(lista)} permisos Recovery02 de sa-bvl-bigquery.','RETIRAR_RECOVERY02')
+    for kind,res,base,mbr,ro,cond in lista:
+        gc(*base,'remove-iam-policy-binding',res,'--member='+mbr,'--role='+ro,'--condition=^@^title='+cond['title']+'@expression='+cond['expression'])
+    need(not encontrados(),'Permisos Recovery02 no retirados')
+    save('recovery02_permisos_retirados.json',[{'recurso':x[1],'rol':x[4],'condicion':x[5]} for x in lista])
+    log('PERMISOS_RECOVERY02_RETIRADOS',len(lista));return lista
+'''
 
 
 def main():

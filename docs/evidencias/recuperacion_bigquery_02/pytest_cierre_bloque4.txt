@@ -1,0 +1,17 @@
+tests/test_cierre_bloque4.py::test_regenera_identico PASSED
+tests/test_cierre_bloque4.py::test_compila PASSED
+tests/test_cierre_bloque4.py::test_sin_gcloud_run_iam_con_condition PASSED
+tests/test_cierre_bloque4.py::test_no_ejecuta_bigquery_y_fija_recibos PASSED
+tests/test_cierre_bloque4.py::test_confirmaciones_ml_en_orden PASSED
+tests/test_cierre_bloque4.py::test_renovacion_y_retiro_recovery02_antes_de_revoke PASSED
+tests/test_cierre_bloque4.py::test_adapter_v2_solo_en_etapas_nuevas PASSED
+tests/test_cierre_bloque4.py::test_run_iam_agrega_y_retira_conservando_otros PASSED
+tests/test_cierre_bloque4.py::test_run_iam_idempotente PASSED
+tests/test_cierre_bloque4.py::test_run_iam_rechaza
+tests/test_cierre_bloque4.py::test_run_iam_rechaza
+tests/test_cierre_bloque4.py::test_run_iam_rechaza
+tests/test_cierre_bloque4.py::test_run_iam_rechaza
+tests/test_cierre_bloque4.py::test_run_iam_rechaza
+tests/test_cierre_bloque4.py::test_run_iam_detecta_politica_no_aplicada PASSED
+tests/test_cierre_bloque4.py::test_retirar_recovery02 PASSED
+============================= 16 passed in 0.35s ==============================
