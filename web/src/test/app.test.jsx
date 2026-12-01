@@ -112,7 +112,7 @@ describe("web", () => {
     const kpis = await screen.findByTestId("kpis-mercado");
     expect(screen.getByTestId("kpi-alza").textContent).toContain("+3,10 %");
     expect(screen.getByTestId("kpi-baja").textContent).toContain("SIM2");
-    expect(kpis.textContent).toContain("1 al alza");
+    expect(screen.getByText("1 al alza")).toBeTruthy();
     expect(screen.getByTestId("tabla-mercado").querySelectorAll("tbody tr").length).toBe(1);   // SIM2 cotizó poco
     fireEvent.click(screen.getByTestId("solo-liquidos"));
     expect(screen.getByTestId("tabla-mercado").querySelectorAll("tbody tr").length).toBe(2);

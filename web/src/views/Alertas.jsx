@@ -150,7 +150,7 @@ export default function Alertas({ base, rev, ir, nav, setNav, etiqueta }) {
                     format={(o) => `${o[0]} · corte ${ffecha(o[1])}${evaluable[clave(...o)] ? "" : " · pendiente"}`} />
                   {post ? <Posterior dias={post.dias} umbral={etiqueta.umbral_alto} /> : <Skeleton h={310} style={{ marginTop: 10 }} />}
                   {fila && (
-                    <motion.div key={clave(...sel)} className="note" initial={{ opacity: 0 }} animate={{ opacity: 1 }} data-testid="detalle-alerta">
+                    <motion.div key={clave(...sel)} className="note lee" initial={{ opacity: 0 }} animate={{ opacity: 1 }} data-testid="detalle-alerta">
                       Predicción en el corte: <ClaseBadge clase={fila.clase} mini /> score {fnum(fila.score_riesgo, 3)} · retornos observados {fila.retornos_observados ?? 0} de {etiqueta.horizonte} días ·{" "}
                       {fila.evaluable
                         ? <>mayor |retorno| <b>{fnum(fila.movimiento_max_pct, 2)} %</b> el {ffecha(fila.fecha_movimiento)} → observada <ClaseBadge clase={fila.clase_obs} mini /> · <ResultadoBadge resultado={fila.resultado} /></>

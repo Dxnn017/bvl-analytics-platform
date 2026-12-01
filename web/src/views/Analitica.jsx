@@ -14,22 +14,40 @@ import { Aviso, Intro, Kpi, Lectura, Panel, Select, Skeleton, TooltipCaja } from
 // viven en backend/analitica.py; aquí solo se grafican. Una medida por gráfico (sin doble eje).
 
 const SECCIONES = [
-  { id: "mercado", nombre: "Mercado", icono: BarChart3 },
-  { id: "riesgo", nombre: "Riesgo y retornos", icono: ShieldAlert },
-  { id: "sab", nombre: "Intermediarios (SAB)", icono: Landmark },
-  { id: "empresas", nombre: "Empresas", icono: Building2 },
+  { id: "mercado", nombre: "Mercado", icono: BarChart3, guia: "¿Qué tan activa estuvo la bolsa? Cuántos valores se negociaron, si dominaron las subidas o las bajadas y cuánto dinero se movió." },
+  { id: "riesgo", nombre: "Riesgo y retornos", icono: ShieldAlert, guia: "¿Cuánto se mueve un precio en un día? Es la misma escala BAJO / MEDIO / ALTO que usa el modelo para sus alertas." },
+  { id: "sab", nombre: "Intermediarios (SAB)", icono: Landmark, guia: "¿Quién intermedia las operaciones? Las Sociedades Agentes de Bolsa compran y venden por cuenta de los inversionistas." },
+  { id: "empresas", nombre: "Empresas", icono: Building2, guia: "¿Cómo están las empresas que cotizan? Rentabilidad y deuda según sus informes financieros trimestrales a la SMV." },
 ];
+const mediana = (xs) => { const s = xs.filter((x) => x != null).sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)] : null; };
+const maxPor = (xs, k) => xs.filter((x) => x[k] != null).reduce((a, b) => (b[k] > (a?.[k] ?? -Infinity) ? b : a), null);
+const minPor = (xs, k) => xs.filter((x) => x[k] != null).reduce((a, b) => (b[k] < (a?.[k] ?? Infinity) ? b : a), null);
 const MONEDAS = { SOLES: "Soles", DOLARES: "Dólares", SIN_MONEDA: "Sin moneda informada" };
 const eje = (T) => ({ tickLine: false, axisLine: { stroke: T.axis }, tick: { fill: T.ink2, fontSize: 11 } });
 const ejeY = (T, fmt, ancho = 68) => ({ tickLine: false, axisLine: false, width: ancho, tick: { fill: T.ink2, fontSize: 11 }, tickFormatter: fmt });
 const cursor = (T) => ({ fill: T.cursorFill });
 
-function Tarjeta({ titulo, sub, children, derecha, alto, delay = 0 }) {
+// Cada gráfico: título-pregunta, gráfico de alto fijo centrado en la caja y, abajo, "Lo que muestra" calculado con los datos.
+function Tarjeta({ titulo, sub, children, derecha, alto, delay = 0, lee }) {
   return (
     <Panel titulo={titulo} sub={sub} derecha={derecha} delay={delay}>
-      <div style={{ height: alto }}>{children}</div>
+      <div className="cuerpo-graf"><div style={{ height: alto }}>{children}</div></div>
+      {lee && <p className="lee"><b>Lo que muestra:</b> {lee}</p>}
     </Panel>
   );
+}
+
+// Proporción en una sola barra horizontal con etiquetas (reemplaza un gráfico de una sola barra).
+function BarraProporcion({ partes, testid }) {
+  const total = partes.reduce((a, p) => a + p.n, 0) || 1;
+  return <div className="proporcion" data-testid={testid}>
+    <div className="proporcion-barra">
+      {partes.map((p) => <span key={p.nombre} title={`${p.nombre}: ${fnum(p.n, 0)} (${fpct(p.n / total)})`} style={{ flexGrow: p.n, background: p.color }} />)}
+    </div>
+    <div className="proporcion-leyenda">
+      {partes.map((p) => <div key={p.nombre}><span className="dot" style={{ background: p.color }} /><b>{fpct(p.n / total)}</b><span>{p.nombre}</span><small>{fnum(p.n, 0)} cotizaciones</small></div>)}
+    </div>
+  </div>;
 }
 
 function Leyenda({ items }) {
@@ -50,28 +68,35 @@ function Tabla({ cols, filas, testid }) {
 
 function Mercado({ d }) {
   const T = useT();
-  const [moneda, setMoneda] = useState("SOLES");
+  const [preferida, setMoneda] = useState("SOLES");
   const r = d.resumen;
-  const mensual = d.mensual.map((m) => ({ ...m, monto: m.montos?.[moneda] ?? null }));
+
   const pico = [...d.mensual].sort((a, b) => b.valores_activos - a.valores_activos)[0];
   const ultimo = d.mensual.at(-1);
   const monedas = d.monedas.filter((m) => d.mensual.some((x) => x.montos?.[m] != null));
+  const moneda = monedas.includes(preferida) ? preferida : monedas[0];
+  const mensual = d.mensual.map((m) => ({ ...m, monto: m.montos?.[moneda] ?? null }));
+  const valle = minPor(d.mensual, "valores_activos");
+  const alcistas = d.mensual.filter((m) => m.al_alza > m.a_la_baja).length;
+  const picoMonto = maxPor(mensual, "monto"), medMonto = mediana(mensual.map((m) => m.monto));
   return <div className="stack">
+    <Lectura testid="lectura-analitica" puntos={[
+      ultimo?.dias_negociacion === 1 && { tipo: "warn", texto: <>En {fmes(ultimo.mes)} solo hay una sesión registrada. Los totales de ese mes cubren un solo día.</> },
+      pico && { tipo: "info", texto: <>El mes con más valores negociados fue <b>{fmes(pico.mes)}</b> ({pico.valores_activos} valores en {pico.dias_negociacion} días).</> },
+      ultimo && { tipo: ultimo.al_alza >= ultimo.a_la_baja ? "ok" : "warn", texto: <>En <b>{fmes(ultimo.mes)}</b> hubo {fnum(ultimo.al_alza, 0)} cierres al alza y {fnum(ultimo.a_la_baja, 0)} a la baja
+        {ultimo.al_alza + ultimo.a_la_baja > 0 && <>({fpct(ultimo.al_alza / (ultimo.al_alza + ultimo.a_la_baja))} al alza entre los que variaron)</>}.</> },
+      monedas.includes("SIN_MONEDA") && { tipo: "warn", texto: <>Parte del monto negociado no tiene moneda en Gold; se muestra aparte y nunca se suma con soles o dólares.</> },
+    ]} />
     <div className="grid g-kpi">
       <Kpi i={0} label="Valores negociados" color={T.cat[0]} pie={`mediana de ${fnum(r.valores_por_dia_mediana, 0)} valores por día`} testid="an-valores">{fnum(r.valores, 0)}</Kpi>
       <Kpi i={1} label="Días de negociación" color={T.cat[2]} pie={`${ffecha(r.desde)} → ${ffecha(r.hasta)}`}>{fnum(r.dias_negociacion, 0)}</Kpi>
       <Kpi i={2} label="Cotizaciones con retorno" color={T.cat[6]} pie={`${fnum(r.observaciones, 0)} filas Gold`}>{fnum(r.observaciones_retorno, 0)}</Kpi>
-      <Kpi i={3} label={`Movimientos ≥ ${fnum(r.umbrales.alto, 1)} % en un día`} color={CLASE.ALTO.color}
+      <Kpi i={3} label={`Días con |mov.| ≥ ${fnum(r.umbrales.alto, 1)} %`} color={CLASE.ALTO.color}
         ayuda="Movimientos altos ÷ cotizaciones con retorno. Es el umbral de la clase ALTO del modelo." pie={`${fnum(r.movimientos_altos, 0)} de ${fnum(r.observaciones_retorno, 0)}`}>{fpct(r.tasa_movimientos_altos)}</Kpi>
     </div>
-    <Lectura testid="lectura-analitica" puntos={[
-      pico && { tipo: "info", texto: <>El mes con más valores negociados fue <b>{fmes(pico.mes)}</b> ({pico.valores_activos} valores en {pico.dias_negociacion} días).</> },
-      ultimo && { tipo: ultimo.al_alza >= ultimo.a_la_baja ? "ok" : "warn", texto: <>En <b>{fmes(ultimo.mes)}</b> hubo {fnum(ultimo.al_alza, 0)} cierres al alza y {fnum(ultimo.a_la_baja, 0)} a la baja
-        ({fpct(ultimo.al_alza / Math.max(1, ultimo.al_alza + ultimo.a_la_baja))} al alza entre los que variaron).</> },
-      monedas.includes("SIN_MONEDA") && { tipo: "warn", texto: <>Parte del monto negociado no tiene moneda en Gold; se muestra aparte y nunca se suma con soles o dólares.</> },
-    ]} />
     <div className="grid g2">
-      <Tarjeta titulo="Valores activos por mes" sub="valores distintos con al menos una cotización" alto={240}>
+      <Tarjeta titulo="¿Cuántos valores se negocian cada mes?" sub="valores distintos con al menos una cotización" alto={240}
+        lee={pico && valle && <>el mes más activo fue <b>{fmes(pico.mes)}</b> ({pico.valores_activos} valores) y el más flojo <b>{fmes(valle.mes)}</b> ({valle.valores_activos}). Barras parejas = actividad estable.</>}>
         <ResponsiveContainer><BarChart data={d.mensual} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
           <CartesianGrid stroke={T.grid} vertical={false} /><XAxis dataKey="mes" tickFormatter={(m) => fmes(m, true)} minTickGap={24} {...eje(T)} />
           <YAxis {...ejeY(T, (v) => fnum(v, 0), 40)} />
@@ -80,7 +105,8 @@ function Mercado({ d }) {
           <Bar dataKey="valores_activos" fill={T.cat[0]} radius={[4, 4, 0, 0]} maxBarSize={18} isAnimationActive={false} />
         </BarChart></ResponsiveContainer>
       </Tarjeta>
-      <Tarjeta titulo="Amplitud del mercado" sub="proporción de cierres al alza, a la baja y sin variación (conteos)" alto={240}>
+      <Tarjeta titulo="¿Dominaron las subidas o las bajadas?" sub="cada barra = 100 % de los cierres del mes" alto={240}
+        lee={<>si el azul pasa la línea del 50 %, ese mes subieron más valores de los que bajaron. Ocurrió en <b>{alcistas} de {d.mensual.length}</b> meses.</>}>
         <Leyenda items={[["Al alza", T.pos], ["Sin variación", T.mid], ["A la baja", T.neg]]} />
         <ResponsiveContainer height={210}><BarChart data={d.mensual} stackOffset="expand" margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
           <CartesianGrid stroke={T.grid} vertical={false} /><XAxis dataKey="mes" tickFormatter={(m) => fmes(m, true)} minTickGap={24} {...eje(T)} />
@@ -98,7 +124,8 @@ function Mercado({ d }) {
         </BarChart></ResponsiveContainer>
       </Tarjeta>
     </div>
-    <Tarjeta titulo="Monto negociado por mes" sub={`${MONEDAS[moneda] ?? moneda} · suma dentro de la moneda`} alto={250}
+    <Tarjeta titulo="¿Cuánto dinero se negoció?" sub={`${MONEDAS[moneda] ?? moneda ?? "Sin montos disponibles"} · suma dentro de la moneda`} alto={250}
+      lee={picoMonto && medMonto > 0 && <><b>{fmes(picoMonto.mes)}</b> concentró el mayor monto ({fcorto(picoMonto.monto)}), {fnum(picoMonto.monto / medMonto, 1)} veces un mes típico. Las monedas nunca se suman entre sí.</>}
       derecha={<div className="selector-grafico" role="group" aria-label="Moneda">
         {monedas.map((m) => <button key={m} aria-pressed={moneda === m} onClick={() => setMoneda(m)}>{MONEDAS[m] ?? m}</button>)}</div>}>
       <ResponsiveContainer><BarChart data={mensual} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
@@ -109,7 +136,8 @@ function Mercado({ d }) {
         <Bar dataKey="monto" fill={moneda === "SIN_MONEDA" ? T.mid : T.cat[2]} radius={[4, 4, 0, 0]} maxBarSize={18} isAnimationActive={false} />
       </BarChart></ResponsiveContainer>
     </Tarjeta>
-    <Panel titulo="Valores más líquidos" sub="más días con cotización en el periodo">
+    <details className="market-details"><summary>Consultar tablas por valor y tipo de instrumento</summary><div className="stack">
+    <Panel titulo="Valores con más días de cotización" sub="más días con cotización en el periodo">
       <Tabla testid="tabla-liquidez" filas={d.liquidez.slice(0, 12)} cols={[
         ["Valor", (v) => <b>{v.nemonico}</b>],
         ["Emisor", (v) => <span className="dim">{v.razon_social ?? "—"}</span>],
@@ -128,6 +156,7 @@ function Mercado({ d }) {
       ]} />
       {d.por_tipo.some((t) => t.tipo_valor === "Sin dato") && <p className="dim" style={{ marginTop: 8 }}>«Sin dato»: valores sin ficha de emisor vinculada en Gold (por ejemplo, valores extranjeros).</p>}
     </Panel>
+    </div></details>
   </div>;
 }
 
@@ -148,6 +177,13 @@ function Riesgo({ d }) {
   }, [d]);
   const monedas = ["SOLES", "DOLARES", "SIN_MONEDA"];
   const colorMoneda = (m) => T.cat[Math.max(0, monedas.indexOf(m))];
+  // Reparto por clase: barras del histograma + días sin variación (BAJO) + extremos fuera del eje (ALTO).
+  const porClase = { BAJO: dist.sin_variacion ?? 0, MEDIO: 0, ALTO: (dist.bajo_limite ?? 0) + (dist.sobre_limite ?? 0) };
+  dist.bins.forEach((b) => { porClase[b.clase] = (porClase[b.clase] ?? 0) + b.n; });
+  const totClase = porClase.BAJO + porClase.MEDIO + porClase.ALTO || 1;
+  const tAlta = maxPor(tasa, "tasa"), tBaja = minPor(tasa, "tasa");
+  const positivos = d.riesgo_retorno.filter((v) => v.retorno_acumulado_pct > 0).length;
+  const tc = d.tipo_cambio, tc0 = tc[0]?.valor, tc1 = tc.at(-1)?.valor;
   return <div className="stack">
     <div className="grid g-kpi">
       <Kpi i={0} label="Retorno diario típico" color={T.cat[0]} ayuda="Mediana de todos los retornos diarios del periodo." pie={`la mitad de los días entre ${fsigno(p.p25)} % y ${fsigno(p.p75)} %`}>{fsigno(p.p50)} %</Kpi>
@@ -155,7 +191,8 @@ function Riesgo({ d }) {
       <Kpi i={2} label="Mejor 5 % de los días" color={T.pos} ayuda="Percentil 95: solo el 5 % de los retornos diarios fue mayor." pie="percentil 95">{fsigno(p.p95)} %</Kpi>
       <Kpi i={3} label="Días con movimiento ALTO" color={CLASE.ALTO.color} pie={`|retorno| ≥ ${fnum(d.resumen.umbrales.alto, 1)} %`}>{fpct(d.resumen.tasa_movimientos_altos)}</Kpi>
     </div>
-    <Tarjeta titulo="¿Cuánto se mueve un valor en un día?" sub={`distribución de ${fnum(dist.observaciones, 0)} retornos diarios · intervalos de ${fnum(dist.paso, 1)} %`} alto={300}>
+    <Tarjeta titulo="¿Cuánto se mueve un valor en un día?" sub={`distribución de ${fnum(dist.observaciones, 0)} retornos diarios · intervalos de ${fnum(dist.paso, 1)} %`} alto={300}
+      lee={<>casi todos los días el precio cambia poco: <b>{fpct(porClase.BAJO / totClase)}</b> de las cotizaciones se movió menos de 1 % (azul) y solo <b>{fpct(porClase.ALTO / totClase)}</b> superó 2,5 % (rojo). Esos días rojos son los que el modelo intenta anticipar.</>}>
       <Leyenda items={Object.entries(CLASE).map(([k, c]) => [`${k} (${k === "BAJO" ? "< 1 %" : k === "MEDIO" ? "1–2,5 %" : "≥ 2,5 %"})`, c.color])} />
       <ResponsiveContainer height={240}><BarChart data={dist.bins} barCategoryGap={1} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
         <CartesianGrid stroke={T.grid} vertical={false} />
@@ -171,7 +208,11 @@ function Riesgo({ d }) {
         {" "}{fnum(dist.bajo_limite, 0)} bajo −{dist.limite} % y {fnum(dist.sobre_limite, 0)} sobre +{dist.limite} % (percentiles 1 y 99: {fsigno(p.p1, 1)} % y {fsigno(p.p99, 1)} %).</p>
     </Tarjeta>
     <div className="grid g2">
-      <Tarjeta titulo="Clases de movimiento diario por año" sub="proporción de cotizaciones en cada clase del modelo" alto={260}>
+      {anios.length === 1 ? <Tarjeta titulo={`¿Cómo se repartieron los movimientos en ${anios[0].anio}?`} sub="cotizaciones por clase del modelo" alto={260}
+        lee={<>de cada 10 cotizaciones, unas <b>{fnum(10 * anios[0].ALTO / Math.max(1, anios[0].BAJO + anios[0].MEDIO + anios[0].ALTO), 0)}</b> fueron movimientos ALTOS. Elige «Todo» en el periodo para comparar años.</>}>
+        <BarraProporcion testid="clases-anio" partes={["BAJO", "MEDIO", "ALTO"].map((k) => ({ nombre: k === "BAJO" ? "BAJO · < 1 %" : k === "MEDIO" ? "MEDIO · 1–2,5 %" : "ALTO · ≥ 2,5 %", n: anios[0][k], color: CLASE[k].color }))} />
+      </Tarjeta> : <Tarjeta titulo="¿Hubo años más agitados que otros?" sub="proporción de cotizaciones en cada clase del modelo" alto={260}
+        lee={<>cuanto más rojo tiene la barra, más días de movimiento fuerte hubo ese año.</>}>
         <Leyenda items={Object.entries(CLASE).map(([k, c]) => [k, c.color])} />
         <ResponsiveContainer height={225}><BarChart data={anios} stackOffset="expand" margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
           <CartesianGrid stroke={T.grid} vertical={false} /><XAxis dataKey="anio" {...eje(T)} /><YAxis {...ejeY(T, (v) => `${Math.round(v * 100)} %`, 44)} />
@@ -182,8 +223,9 @@ function Riesgo({ d }) {
           }} />
           {["BAJO", "MEDIO", "ALTO"].map((k) => <Bar key={k} dataKey={k} stackId="c" fill={CLASE[k].color} stroke={T.surface} strokeWidth={1} maxBarSize={90} isAnimationActive={false} />)}
         </BarChart></ResponsiveContainer>
-      </Tarjeta>
-      <Tarjeta titulo="Frecuencia de movimientos altos por mes" sub={`% de cotizaciones con |retorno| ≥ ${fnum(d.resumen.umbrales.alto, 1)} %`} alto={260}>
+      </Tarjeta>}
+      <Tarjeta titulo="¿En qué meses hubo más sobresaltos?" sub={`% de cotizaciones con |retorno| ≥ ${fnum(d.resumen.umbrales.alto, 1)} %`} alto={260}
+        lee={tAlta && tBaja && <>el mes más agitado fue <b>{fmes(tAlta.mes)}</b> ({fnum(tAlta.tasa, 1)} %) y el más tranquilo <b>{fmes(tBaja.mes)}</b> ({fnum(tBaja.tasa, 1)} %). La línea punteada es el promedio del periodo.</>}>
         <ResponsiveContainer><ComposedChart data={tasa} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
           <CartesianGrid stroke={T.grid} vertical={false} /><XAxis dataKey="mes" tickFormatter={(m) => fmes(m, true)} minTickGap={24} {...eje(T)} />
           <YAxis {...ejeY(T, (v) => `${fnum(v, 0)} %`, 44)} domain={[0, "auto"]} />
@@ -193,7 +235,8 @@ function Riesgo({ d }) {
         </ComposedChart></ResponsiveContainer>
       </Tarjeta>
     </div>
-    <Tarjeta titulo="Riesgo vs. retorno por valor" sub={`volatilidad diaria (x) frente a retorno acumulado (y) · valores con 20+ retornos · ${puntos.fuera} extremos fuera de escala`} alto={360}>
+    <Tarjeta titulo="¿Más riesgo trajo más ganancia?" sub={`cada punto es un valor con 20+ retornos · ${puntos.fuera} extremos fuera de escala`} alto={360}
+      lee={<>más a la derecha = el precio se mueve más cada día; más arriba = ganó más en el periodo; punto grande = cotizó más días. <b>{positivos}</b> de {d.riesgo_retorno.length} valores terminaron en positivo: moverse mucho no garantiza ganar.</>}>
       <Leyenda items={monedas.map((m) => [MONEDAS[m], colorMoneda(m)])} />
       <ResponsiveContainer height={320}><ScatterChart margin={{ top: 8, right: 16, left: 0, bottom: 8 }}>
         <CartesianGrid stroke={T.grid} />
@@ -209,7 +252,8 @@ function Riesgo({ d }) {
         {monedas.map((m) => <Scatter key={m} data={puntos.dentro.filter((v) => v.moneda === m)} fill={colorMoneda(m)} fillOpacity={0.75} stroke={T.surface} strokeWidth={1} isAnimationActive={false} />)}
       </ScatterChart></ResponsiveContainer>
     </Tarjeta>
-    {d.tipo_cambio.length > 1 && <Tarjeta titulo="Tipo de cambio venta" sub="soles por dólar · último dato de cada semana" alto={220}>
+    {d.tipo_cambio.length > 1 && <Tarjeta titulo="¿Cómo se movió el dólar?" sub="tipo de cambio venta, soles por dólar · último dato de cada semana" alto={220}
+      lee={tc0 && tc1 && <>pasó de S/ {fnum(tc0, 3)} a S/ {fnum(tc1, 3)} por dólar ({fsigno(100 * (tc1 / tc0 - 1), 1)} %). {tc1 < tc0 ? "El sol se fortaleció" : "El sol se debilitó"}: importa al comparar montos en dólares y soles.</>}>
       <ResponsiveContainer><ComposedChart data={d.tipo_cambio.map((x) => ({ ...x, t: ts(x.fecha) }))} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
         <CartesianGrid stroke={T.grid} vertical={false} />
         <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={(t) => ffecha(t, { corta: true })} minTickGap={50} {...eje(T)} />
@@ -229,6 +273,8 @@ function Sab({ d }) {
   const barras = [...d.top.map((s) => ({ nombre: s.nombre, participacion: s.participacion * 100, monto: s.monto_total })),
     d.otras.sab ? { nombre: `Otras ${d.otras.sab} SAB`, participacion: d.otras.participacion * 100, monto: d.otras.monto_total, otras: true } : null].filter(Boolean);
   const noVerificada = (d.cobertura.COMPLETA ?? 0) < r.dias;
+  const picoSab = maxPor(d.mensual, "monto_total");
+  const activas = d.mensual.map((m) => m.sab_activas).filter((x) => x != null);
   return <div className="stack">
     {noVerificada && <Aviso tipo="warn" titulo="Cobertura SAB no verificada">
       Gold marca la cobertura como {Object.entries(d.cobertura).map(([k, v]) => `${k} en ${v} días`).join(", ")}. Las participaciones salen de los montos
@@ -236,12 +282,13 @@ function Sab({ d }) {
     <div className="grid g-kpi">
       <Kpi i={0} label="SAB activas" color={T.cat[0]} pie={`${fnum(r.dias, 0)} días con reporte`}>{r.sab}</Kpi>
       <Kpi i={1} label="Monto total reportado" color={T.cat[2]} pie="compras + ventas, moneda de la fuente">{fcorto(r.monto_total)}</Kpi>
-      <Kpi i={2} label="Participación de las 3 mayores" color={T.cat[6]} pie={d.top.slice(0, 3).map((s) => s.nombre.replace(/ SAB.*$/i, "")).join(" · ")}>{fpct(r.participacion_top3)}</Kpi>
+      <Kpi i={2} label="Peso de las 3 mayores" color={T.cat[6]} pie={d.top.slice(0, 3).map((s) => s.nombre.replace(/ SAB.*$/i, "")).join(" · ")}>{fpct(r.participacion_top3)}</Kpi>
       <Kpi i={3} label="HHI del periodo" color={T.cat[1]} ayuda="Suma de participaciones al cuadrado × 10 000 con los montos acumulados del periodo. 10 000 = una sola SAB."
         pie={r.hhi_periodo < 1500 ? "poco concentrado (< 1 500)" : r.hhi_periodo < 2500 ? "moderadamente concentrado" : "muy concentrado (> 2 500)"}>{fnum(r.hhi_periodo, 0)}</Kpi>
     </div>
     <div className="grid g2">
-      <Tarjeta titulo="Participación por intermediario" sub="% del monto total reportado en el periodo" alto={Math.max(260, barras.length * 30)}>
+      <Tarjeta titulo="¿Quién mueve más dinero?" sub="% del monto total reportado en el periodo" alto={Math.max(300, barras.length * 30)}
+        lee={d.top[0] && <><b>{d.top[0].nombre}</b> lidera con {fpct(d.top[0].participacion)}; las 3 mayores suman {fpct(r.participacion_top3)}. Con un HHI de {fnum(r.hhi_periodo, 0)} el mercado está {r.hhi_periodo < 1500 ? "poco concentrado" : r.hhi_periodo < 2500 ? "moderadamente concentrado" : "muy concentrado"}.</>}>
         <ResponsiveContainer><BarChart data={barras} layout="vertical" margin={{ top: 4, right: 40, left: 0, bottom: 0 }}>
           <CartesianGrid stroke={T.grid} horizontal={false} />
           <XAxis type="number" tickFormatter={(v) => `${fnum(v, 0)} %`} {...eje(T)} />
@@ -254,7 +301,8 @@ function Sab({ d }) {
         </BarChart></ResponsiveContainer>
       </Tarjeta>
       <div className="stack">
-        <Tarjeta titulo="Monto reportado por mes" sub="suma de compras y ventas de todas las SAB" alto={200}>
+        <Tarjeta titulo="¿Cuánto intermediaron cada mes?" sub="compras + ventas de todas las SAB" alto={170}
+          lee={picoSab && <>el mes de mayor actividad fue <b>{fmes(picoSab.mes)}</b> ({fcorto(picoSab.monto_total)}).</>}>
           <ResponsiveContainer><BarChart data={d.mensual} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
             <CartesianGrid stroke={T.grid} vertical={false} /><XAxis dataKey="mes" tickFormatter={(m) => fmes(m, true)} minTickGap={24} {...eje(T)} />
             <YAxis {...ejeY(T, fcorto)} />
@@ -263,7 +311,8 @@ function Sab({ d }) {
             <Bar dataKey="monto_total" fill={T.cat[2]} radius={[4, 4, 0, 0]} maxBarSize={18} isAnimationActive={false} />
           </BarChart></ResponsiveContainer>
         </Tarjeta>
-        <Tarjeta titulo="SAB activas por mes" alto={160}>
+        <Tarjeta titulo="¿Cuántas SAB operaron?" sub="SAB con reporte en el mes" alto={110}
+          lee={activas.length > 0 && <>entre <b>{Math.min(...activas)}</b> y <b>{Math.max(...activas)}</b> SAB cada mes: el número casi no cambia.</>}>
           <ResponsiveContainer><ComposedChart data={d.mensual} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
             <CartesianGrid stroke={T.grid} vertical={false} /><XAxis dataKey="mes" tickFormatter={(m) => fmes(m, true)} minTickGap={24} {...eje(T)} />
             <YAxis {...ejeY(T, (v) => fnum(v, 0), 32)} domain={[0, "auto"]} allowDecimals={false} />
@@ -395,29 +444,33 @@ function Empresas({ d }) {
   const q = (c, suf = " %") => (c ? `${fnum(c.mediana, 1)}${suf}` : "—");
   const rango = (c) => (c ? `la mitad entre ${fnum(c.p25, 1)} % y ${fnum(c.p75, 1)} %` : "sin datos");
   const sectores = d.sectores.filter((s) => s.sector !== "Sin dato").slice(0, 10);
-  const anios = d.por_anio.map((a) => ({ ...a, anio: String(a.anio), perdida: -a.con_perdida }));
+  const anios = d.por_anio.map((a) => ({ ...a, anio: String(a.anio) }));
+  const ultAnio = anios.at(-1);
+  const sobre100 = d.endeudamiento.filter((b) => b.desde >= 100).reduce((a, b) => a + b.n, 0);
+  const roeNeg = d.dispersion.filter((e) => e.roe_aproximado_pct < 0).length;
   return <div className="stack">
     <div className="grid g-kpi">
       <Kpi i={0} label="Empresas con informe apto" color={T.cat[0]} pie={`${fnum(r.informes, 0)} informes trimestrales · hasta ${r.periodo_max ?? "—"}`}>{r.empresas}</Kpi>
-      <Kpi i={1} label="Con utilidad en su último informe" color={T.pos} pie={`${r.con_perdida} con pérdida`}>{fpct(r.con_utilidad / Math.max(1, r.con_utilidad + r.con_perdida))}</Kpi>
+      <Kpi i={1} label="Empresas con utilidad" color={T.pos} pie={`${r.con_perdida} con pérdida`}>{fpct(r.con_utilidad / Math.max(1, r.con_utilidad + r.con_perdida))}</Kpi>
       <Kpi i={2} label="Endeudamiento mediano" color={T.cat[1]} ayuda="Pasivo ÷ activo. Mediana entre empresas (no promedio)." pie={rango(r.endeudamiento)}>{q(r.endeudamiento)}</Kpi>
       <Kpi i={3} label="ROE mediano" color={T.cat[6]} ayuda="Utilidad ÷ patrimonio, según el informe trimestral (acumulado del ejercicio)." pie={rango(r.roe)}>{q(r.roe)}</Kpi>
     </div>
     <div className="grid g2">
-      <Tarjeta titulo="Empresas con utilidad y con pérdida" sub="último trimestre informado de cada año" alto={260}>
+      <Tarjeta titulo="¿Cuántas empresas ganan dinero?" sub="último trimestre informado de cada año" alto={260}
+        lee={ultAnio && <>en {ultAnio.anio}, <b>{fpct(ultAnio.con_utilidad / Math.max(1, ultAnio.con_utilidad + ultAnio.con_perdida))}</b> de las empresas reportó utilidad ({ultAnio.con_utilidad} de {ultAnio.con_utilidad + ultAnio.con_perdida}). La parte roja son las que tuvieron pérdida.</>}>
         <Leyenda items={[["Con utilidad", T.pos], ["Con pérdida", T.neg]]} />
-        <ResponsiveContainer height={225}><BarChart data={anios} stackOffset="sign" margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
-          <CartesianGrid stroke={T.grid} vertical={false} /><XAxis dataKey="anio" {...eje(T)} /><YAxis {...ejeY(T, (v) => fnum(Math.abs(v), 0), 40)} />
-          <ReferenceLine y={0} stroke={T.axis} />
+        <ResponsiveContainer height={225}><BarChart data={anios} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
+          <CartesianGrid stroke={T.grid} vertical={false} /><XAxis dataKey="anio" {...eje(T)} /><YAxis {...ejeY(T, (v) => fnum(v, 0), 40)} allowDecimals={false} />
           <Tooltip cursor={cursor(T)} content={({ active, payload }) => {
             const a = payload?.[0]?.payload; if (!active || !a) return null;
             return <TooltipCaja titulo={a.anio} filas={[["Con utilidad", a.con_utilidad], ["Con pérdida", a.con_perdida], ["Empresas", a.empresas]]} />;
           }} />
-          <Bar dataKey="con_utilidad" stackId="u" fill={T.pos} radius={[4, 4, 0, 0]} maxBarSize={40} isAnimationActive={false} />
-          <Bar dataKey="perdida" stackId="u" fill={T.neg} radius={[0, 0, 4, 4]} maxBarSize={40} isAnimationActive={false} />
+          <Bar dataKey="con_utilidad" stackId="u" fill={T.pos} maxBarSize={44} stroke={T.surface} strokeWidth={1} isAnimationActive={false} />
+          <Bar dataKey="con_perdida" stackId="u" fill={T.neg} radius={[4, 4, 0, 0]} maxBarSize={44} stroke={T.surface} strokeWidth={1} isAnimationActive={false} />
         </BarChart></ResponsiveContainer>
       </Tarjeta>
-      <Tarjeta titulo="¿Qué tan endeudadas están?" sub="empresas por tramo de endeudamiento (pasivo ÷ activo)" alto={260}>
+      <Tarjeta titulo="¿Qué tan endeudadas están?" sub="empresas por tramo de endeudamiento (pasivo ÷ activo, %)" alto={260}
+        lee={<>la empresa típica debe el <b>{q(r.endeudamiento)}</b> de lo que tiene. {sobre100 > 0 ? <><b>{sobre100}</b> deben más de lo que poseen (tramo ≥ 100), una señal de alerta financiera.</> : "Ninguna debe más de lo que posee."}</>}>
         <ResponsiveContainer><BarChart data={d.endeudamiento.map((b) => ({ ...b, tramo: b.hasta == null ? `≥ ${b.desde}` : `${b.desde}–${b.hasta}` }))} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
           <CartesianGrid stroke={T.grid} vertical={false} /><XAxis dataKey="tramo" {...eje(T)} interval={0} tick={{ fill: T.ink2, fontSize: 10 }} />
           <YAxis {...ejeY(T, (v) => fnum(v, 0), 32)} allowDecimals={false} />
@@ -427,7 +480,8 @@ function Empresas({ d }) {
       </Tarjeta>
     </div>
     {sectores.length > 0 && <div className="grid g2">
-      <Tarjeta titulo="Empresas por sector" sub="sector según la SMV · último informe" alto={Math.max(240, sectores.length * 28)}>
+      <Tarjeta titulo="¿De qué sectores son?" sub="sector según la SMV · último informe" alto={Math.max(260, sectores.length * 28)}
+        lee={sectores[0] && <><b>{sectores[0].sector.toLowerCase()}</b> es el sector con más empresas ({sectores[0].empresas}). Pasa el mouse para ver su deuda y rentabilidad típicas.</>}>
         <ResponsiveContainer><BarChart data={sectores} layout="vertical" margin={{ top: 4, right: 30, left: 0, bottom: 0 }}>
           <CartesianGrid stroke={T.grid} horizontal={false} /><XAxis type="number" allowDecimals={false} {...eje(T)} />
           <YAxis type="category" dataKey="sector" width={150} tickLine={false} axisLine={false} tick={{ fill: T.ink2, fontSize: 11 }} />
@@ -438,7 +492,8 @@ function Empresas({ d }) {
           <Bar dataKey="empresas" fill={T.cat[0]} radius={[0, 4, 4, 0]} maxBarSize={18} isAnimationActive={false} label={{ position: "right", fill: T.ink2, fontSize: 11 }} />
         </BarChart></ResponsiveContainer>
       </Tarjeta>
-      <Tarjeta titulo="Endeudamiento vs. rentabilidad" sub="cada punto es una empresa (último informe); tamaño = activo total" alto={Math.max(240, sectores.length * 28)}>
+      <Tarjeta titulo="¿Más deuda, más rentabilidad?" sub="cada punto es una empresa · tamaño = activo total" alto={Math.max(260, sectores.length * 28)}
+        lee={<>arriba a la izquierda = rentable y con poca deuda; abajo = con pérdidas (<b>{roeNeg}</b> empresas con ROE negativo).</>}>
         <ResponsiveContainer><ScatterChart margin={{ top: 8, right: 16, left: 0, bottom: 8 }}>
           <CartesianGrid stroke={T.grid} />
           <XAxis type="number" dataKey="endeudamiento_pct" name="Endeudamiento" tickFormatter={(v) => `${fnum(v, 0)} %`} {...eje(T)} domain={[0, "auto"]} />
@@ -456,7 +511,7 @@ function Empresas({ d }) {
     <EvolucionEmpresas d={d} />
     <Panel titulo="Mayores ingresos" sub={`último informe · ${r.moneda_principal ?? ""} · cifras en la unidad del informe`}>
       <Tabla testid="tabla-ingresos" filas={d.top_ingresos} cols={[
-        ["Empresa", (e) => <b>{e.nombre_empresa}</b>], ["Sector", (e) => <span className="dim">{e.tipo_sector}</span>], ["Periodo", (e) => e.periodo],
+        ["Empresa", (e) => <b className="trunc" title={e.nombre_empresa}>{e.nombre_empresa}</b>], ["Sector", (e) => <span className="dim">{e.tipo_sector}</span>], ["Periodo", (e) => e.periodo],
         ["Ingresos", (e) => fcorto(e.total_ingreso), true], ["Utilidad neta", (e) => fcorto(e.utilidad_neta), true],
         ["Margen neto", (e) => (e.margen_neto_pct == null ? "—" : `${fnum(e.margen_neto_pct, 1)} %`), true],
         ["Endeudamiento", (e) => (e.endeudamiento_pct == null ? "—" : `${fnum(e.endeudamiento_pct, 1)} %`), true]]} />
@@ -497,6 +552,7 @@ export default function Analitica({ rev }) {
         format={(a) => (a === "todo" ? (seccion === "empresas" ? "Último disponible" : `Todo (${anios.at(-1) ?? ""}–${anios[0] ?? ""})`) : a)} style={{ minWidth: 170 }} />
       {cargando && <span className="chip">CALCULANDO…</span>}
     </div>
+    <p className="seccion-guia" data-testid="guia-seccion">{SECCIONES.find((s) => s.id === seccion)?.guia}</p>
     {(error || rango.error) && <Aviso error={error || rango.error} />}
     {!data && !error && <><div className="grid g-kpi">{[0, 1, 2, 3].map((i) => <Skeleton key={i} h={100} />)}</div><Skeleton h={320} /></>}
     {data && !data.disponible && <Aviso tipo="info" titulo="Sin datos">{data.mensaje}</Aviso>}
@@ -508,6 +564,6 @@ export default function Analitica({ rev }) {
         {seccion === "empresas" && data.tema === "empresas" && <Empresas d={data} />}
       </motion.div>
     )}
-    <p className="dim" style={{ fontSize: 12 }}>Fuente: {data?.fuente === "bigquery" ? "BigQuery gold_analytics" : "Gold local"} · cálculos en backend/analitica.py · sin promedios de porcentajes.</p>
+    <p className="dim" style={{ fontSize: 12 }}>Fuente: {data?.fuente === "bigquery" ? "BigQuery gold_analytics" : "Gold local"}.</p>
   </div>;
 }

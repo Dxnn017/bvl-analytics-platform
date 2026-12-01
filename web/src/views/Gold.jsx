@@ -1,10 +1,13 @@
 import { useState } from "react";
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Building2 } from "lucide-react";
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useApi } from "../api";
-import { ffecha, fnum } from "../format";
-import { Aviso, DateField, Panel, Select } from "../components/ui";
+import { fcorto, ffecha, fnum, fpct } from "../format";
+import { useT } from "../theme";
+import { Aviso, DateField, Intro, Kpi, Panel, Select, TooltipCaja } from "../components/ui";
 
 export function Empresas({base,rev,ml=true}) {
+  const T=useT();
   const [fecha,setFecha]=useState(""), [empresa,elegir]=useState("");
   // Con ML: fechas de corte publicadas. Sin ML: fecha libre (por defecto hoy), porque empresa_trimestre
   // filtra por fecha_ingesta y la carga histórica de Gold se ingirió después de la última cotización.
@@ -16,14 +19,44 @@ export function Empresas({base,rev,ml=true}) {
   const filas=data?.empresas || [];
   const nombres=[...new Set(filas.map(r=>r.nombre_empresa))].sort();
   const nombre=nombres.includes(empresa) ? empresa : nombres[0];
-  return <section className="stack"><h1>Empresas</h1><p>¿Qué tenía la empresa, cuánto debía y cuánto ganó en el trimestre? Cada fila corresponde al último informe financiero publicado hasta la fecha elegida.</p>
-    <div className="row" style={{alignItems:"flex-end"}}>{ml ? <Select label="Información disponible al" options={opciones} value={corte || ""} format={ffecha} onChange={setFecha}/>
+  const propias=filas.filter(r=>r.nombre_empresa===nombre).sort((x,y)=>String(x.periodo).localeCompare(String(y.periodo)));
+  const u=propias.at(-1);
+  const deuda=u && u.activo_total ? u.pasivo_total/u.activo_total : null;
+  const conPerdida=propias.filter(r=>r.utilidad_neta<0).length;
+  return <section className="stack">
+    <Intro icono={Building2} pregunta="¿Cómo están las finanzas de cada empresa?"
+      respuesta="Qué tenía la empresa (activos), cuánto debía (deudas) y cuánto ganó o perdió en cada trimestre, según sus informes financieros a la SMV."
+      como={["Elige la empresa. Cada trimestre corresponde al último informe publicado hasta la fecha elegida.",
+        "Las cifras están en la moneda y unidad del informe; no se convierten.",
+        "Los resultados trimestrales son acumulados del ejercicio (T4 = año completo)."]} />
+    <div className="row" style={{alignItems:"flex-end"}}>
+      <Select label="Empresa" options={nombres} value={nombre || ""} onChange={elegir} style={{flex:"1 1 340px",maxWidth:560}}/>
+      {ml ? <Select label="Información disponible al" options={opciones} value={corte || ""} format={ffecha} onChange={setFecha}/>
       : <DateField label="Información disponible al" value={corte} max={hoy} onChange={setFecha} testid="fecha-empresas"/>}
-    <Select label="Empresa" options={nombres} value={nombre || ""} onChange={elegir}/></div>
+    </div>
     {data && !filas.length && <Aviso tipo="info" titulo="Sin informes">No hay informes financieros publicados en Gold hasta esa fecha.</Aviso>}
     {(error || fechas.error) && <Aviso error={error || fechas.error}/>}
-    {data && <Panel titulo={nombre || "Sin informes disponibles"}><div className="tablewrap"><table className="t"><thead><tr>{["Periodo","RUC","Moneda","Activos","Deudas","Ganancia neta"].map(t=><th key={t}>{t}</th>)}</tr></thead>
-    <tbody>{filas.filter(r=>r.nombre_empresa===nombre).map(r=><tr key={r.id_registro}><td>{r.periodo}</td><td>{r.ruc}</td><td>{r.moneda}</td><td>{fnum(r.activo_total)}</td><td>{fnum(r.pasivo_total)}</td><td>{fnum(r.utilidad_neta)}</td></tr>)}</tbody></table></div></Panel>}
+    {u && <div className="grid g-kpi">
+      <Kpi i={0} label={`Activos · ${u.periodo}`} color={T.cat[0]} pie={`lo que tiene la empresa · ${u.moneda}`}>{fcorto(u.activo_total)}</Kpi>
+      <Kpi i={1} label={`Deudas · ${u.periodo}`} color={T.cat[1]} pie={deuda==null ? "pasivo total" : `${fpct(deuda)} de sus activos`}>{fcorto(u.pasivo_total)}</Kpi>
+      <Kpi i={2} label={`Ganancia neta · ${u.periodo}`} color={u.utilidad_neta>=0 ? T.pos : T.neg} pie={u.utilidad_neta>=0 ? "reportó utilidad" : "reportó pérdida"}>{fcorto(u.utilidad_neta)}</Kpi>
+      <Kpi i={3} label="Trimestres con pérdida" color={T.neg} pie={`de ${propias.length} informes`}>{conPerdida}</Kpi>
+    </div>}
+    {propias.length>1 && <Panel titulo="¿Ganó o perdió dinero en cada trimestre?" sub={`ganancia neta · ${u?.moneda ?? ""} · azul = utilidad, rojo = pérdida`}>
+      <div style={{height:240}} data-testid="empresa-utilidad"><ResponsiveContainer><BarChart data={propias} margin={{top:8,right:8,left:0,bottom:0}}>
+        <CartesianGrid stroke={T.grid} vertical={false}/>
+        <XAxis dataKey="periodo" tickLine={false} axisLine={{stroke:T.axis}} tick={{fill:T.ink2,fontSize:11}} minTickGap={16}/>
+        <YAxis tickLine={false} axisLine={false} width={64} tick={{fill:T.ink2,fontSize:11}} tickFormatter={fcorto}/>
+        <ReferenceLine y={0} stroke={T.axis}/>
+        <Tooltip cursor={{fill:T.cursorFill}} content={({active,payload})=>active && payload?.[0] ? <TooltipCaja titulo={payload[0].payload.periodo}
+          filas={[["Ganancia neta",fnum(payload[0].payload.utilidad_neta)],["Activos",fnum(payload[0].payload.activo_total)],["Deudas",fnum(payload[0].payload.pasivo_total)]]}/> : null}/>
+        <Bar dataKey="utilidad_neta" maxBarSize={22} isAnimationActive={false}>{propias.map((r,i)=><Cell key={i} fill={r.utilidad_neta>=0 ? T.pos : T.neg}/>)}</Bar>
+      </BarChart></ResponsiveContainer></div>
+      <p className="lee"><b>Lo que muestra:</b> {conPerdida===0 ? <>la empresa reportó utilidad en <b>todos</b> sus {propias.length} trimestres.</> : <>tuvo pérdida en <b>{conPerdida}</b> de {propias.length} trimestres.</>} {deuda!=null && <>Hoy sus deudas equivalen al <b>{fpct(deuda)}</b> de sus activos{deuda>=1 ? ", es decir, debe más de lo que tiene" : ""}.</>}</p>
+    </Panel>}
+    {propias.length>0 && <details className="market-details"><summary>Ver todos los informes de {nombre} <span>{propias.length} trimestres</span></summary>
+    <div className="tablewrap"><table className="t"><thead><tr>{["Periodo","RUC","Moneda","Activos","Deudas","Ganancia neta"].map(t=><th key={t}>{t}</th>)}</tr></thead>
+    <tbody>{[...propias].reverse().map(r=><tr key={r.id_registro}><td>{r.periodo}</td><td>{r.ruc}</td><td>{r.moneda}</td><td className="mono">{fnum(r.activo_total)}</td><td className="mono">{fnum(r.pasivo_total)}</td><td className="mono">{fnum(r.utilidad_neta)}</td></tr>)}</tbody></table></div></details>}
   </section>;
 }
 

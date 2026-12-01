@@ -1,14 +1,15 @@
 import { useMemo, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { Activity, ArrowDownRight, ArrowUpRight, GitCompareArrows, Waves } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, GitCompareArrows, Waves } from "lucide-react";
 import {
-  Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
+  Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceArea, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import { runsGuardados, useApi } from "../api";
 import { fcorto, ffecha, fnum, fsigno, ts } from "../format";
 import { useT } from "../theme";
 import Velas from "../components/Velas";
-import { Aviso, DateField, Intro, Kpi, Lectura, Panel, Select, Skeleton, TooltipCaja } from "../components/ui";
+import { escalaHuecos } from "./Valor";
+import { Aviso, DateField, Kpi, Panel, Select, Skeleton, TooltipCaja } from "../components/ui";
 
 // Vista de valor de negocio: indicadores Gold (mercado_valor_diario + actividad_sab_diaria) servidos
 // por GET /api/indicadores/mercado. No requiere modelo ML. Los cálculos viven en el backend.
@@ -21,10 +22,24 @@ const MIN_DIAS = 10;
 
 const cursor = (T) => ({ stroke: T.muted, strokeWidth: 1, strokeDasharray: "3 3" });
 
+// Tramos de más de 10 días sin cotización del valor (p. ej. el hueco de Gold): se comprimen en el eje y la línea no los cruza.
+function huecosDe(filas) {
+  const out = [];
+  for (let i = 1; i < filas.length; i++) if (ts(filas[i].fecha) - ts(filas[i - 1].fecha) > 10 * 86400000) out.push({ desde: filas[i - 1].fecha, hasta: filas[i].fecha });
+  return out;
+}
+
 function Grafico({ T, filas, indicador, moneda }) {
-  const datos = filas.map((f) => ({ ...f, t: ts(f.fecha) }));
+  const esc = escalaHuecos(huecosDe(filas));
+  const datos = [];
+  filas.forEach((f, i) => {
+    if (i > 0 && esc.hs.some(([a, b]) => ts(filas[i - 1].fecha) <= a && ts(f.fecha) >= b)) datos.push({ t: (esc.c(ts(filas[i - 1].fecha)) + esc.c(ts(f.fecha))) / 2 });
+    datos.push({ ...f, t: esc.c(ts(f.fecha)) });
+  });
   const ejeX = <XAxis dataKey="t" type="number" scale="time" domain={["dataMin", "dataMax"]} tickLine={false}
-    axisLine={{ stroke: T.axis }} tickFormatter={(t) => ffecha(t, { corta: true })} minTickGap={40} />;
+    axisLine={{ stroke: T.axis }} tickFormatter={(t) => ffecha(esc.d(t), { corta: true })} minTickGap={40} />;
+  const huecos = esc.hs.map(([a, b]) => <ReferenceArea key={a} x1={esc.c(a)} x2={esc.c(b)} fill={T.muted} fillOpacity={0.12} stroke="none"
+    label={{ value: "hueco", position: "insideTop", fill: T.ink2, fontSize: 10.5 }} ifOverflow="extendDomain" />);
   const tip = (campo, etiqueta, fmt) => (
     <Tooltip cursor={cursor(T)} content={({ active, payload }) => {
       const p = payload?.[0]?.payload;
@@ -38,6 +53,7 @@ function Grafico({ T, filas, indicador, moneda }) {
       <ComposedChart data={datos} margin={{ top: 8, right: 14, left: 0, bottom: 0 }}>
         <CartesianGrid stroke={T.grid} vertical={false} />
         {ejeX}
+        {huecos}
         {indicador === "Precio" && <>
           <defs><linearGradient id="relleno-mercado" x1="0" x2="0" y1="0" y2="1">
             <stop offset="0%" stopColor={T.price} stopOpacity={0.32} /><stop offset="100%" stopColor={T.price} stopOpacity={0.02} />
@@ -45,7 +61,7 @@ function Grafico({ T, filas, indicador, moneda }) {
           <YAxis width={64} domain={["auto", "auto"]} tickFormatter={(v) => fnum(v, 2)} tickLine={false} axisLine={false} />
           {tip("precio_cierre", `Cierre (${moneda})`, (v) => fnum(v))}
           <Area dataKey="precio_cierre" name="Precio de cierre" stroke={T.price} strokeWidth={2} fill="url(#relleno-mercado)"
-            connectNulls={false} dot={false} activeDot={{ r: 5, stroke: T.surface, strokeWidth: 2 }} isAnimationActive={false} />
+            connectNulls={false} dot={{ r: 2.6, fill: T.price, stroke: T.surface, strokeWidth: 1 }} activeDot={{ r: 5, stroke: T.surface, strokeWidth: 2 }} isAnimationActive={false} />
         </>}
         {indicador === "Retorno" && <>
           <YAxis width={64} tickFormatter={(v) => `${fnum(v, 1)} %`} tickLine={false} axisLine={false} />
@@ -57,7 +73,7 @@ function Grafico({ T, filas, indicador, moneda }) {
           <YAxis width={64} tickFormatter={(v) => `${fnum(v, 1)} %`} tickLine={false} axisLine={false} />
           {tip("volatilidad_20d_pct", "Volatilidad 20 d", (v) => (v == null ? "—" : `${fnum(v)} %`))}
           <Line dataKey="volatilidad_20d_pct" name="Volatilidad 20 días" stroke={T.vol} strokeWidth={2} dot={false}
-            activeDot={{ r: 5, stroke: T.surface, strokeWidth: 2 }} connectNulls isAnimationActive={false} />
+            activeDot={{ r: 5, stroke: T.surface, strokeWidth: 2 }} connectNulls={false} isAnimationActive={false} />
         </>}
       </ComposedChart>
     </ResponsiveContainer>
@@ -90,7 +106,7 @@ export default function Mercado({ rev, nav, setNav }) {
   const T = useT();
   const reducir = useReducedMotion();
   const [dias, setDias] = useState(90);
-  const [indicador, setIndicador] = useState("Velas");
+  const [indicador, setIndicador] = useState("Precio");
   const [todos, setTodos] = useState(false);
   const runs = runsGuardados();
   const runId = nav.run_id ?? "";
@@ -125,12 +141,13 @@ export default function Mercado({ rev, nav, setNav }) {
 
   return (
     <div className="stack">
-      <Intro icono={Activity} pregunta="¿Cómo está el mercado de la BVL?"
-        respuesta={`Indicadores de la capa Gold en BigQuery del ${ffecha(data.periodo.desde)} al ${ffecha(data.periodo.hasta)}. No dependen del modelo ML.`}
-        como={["Los KPIs describen la última fecha con cotizaciones: cuántos valores subieron o bajaron y los extremos.",
-          "El retorno es el retorno_diario_pct de Gold; no se recalcula ni se promedian porcentajes entre valores.",
-          "Elige un valor en la tabla para ver su precio, retorno y volatilidad de 20 días."]} />
+      <header className="session-head">
+        <p className="session-date">Última sesión del periodo · {ffecha(k.fecha)}</p>
+        <h1>Resumen del mercado</h1>
+        <p><strong>{k.valores_al_alza} al alza</strong>, {k.valores_a_la_baja} a la baja y {k.valores_sin_variacion} sin variación.</p>
+      </header>
 
+      <details className="market-details"><summary>Filtrar mercado <span>{ffecha(data.periodo.desde)} – {ffecha(data.periodo.hasta)} · {MONEDAS_FILTRO[moneda] ?? moneda}</span></summary>
       <div className="row" style={{ alignItems: "flex-end" }}>
         <Select label="Periodo" value={libre ? "libre" : dias} onChange={(d) => { if (d !== "libre") { setDias(d); setRango({ desde: "", hasta: "" }); } }}
           options={[...PERIODOS, "libre"]} format={(d) => (d === "libre" ? "Rango elegido" : `Últimos ${d} días`)} style={{ minWidth: 150 }} testid="periodo" />
@@ -143,31 +160,34 @@ export default function Mercado({ rev, nav, setNav }) {
         {(runs.length > 0 || runId) && <Select label="Comparar con la ingesta" value={runId} onChange={(r) => setNav((x) => ({ ...x, run_id: r || undefined }))}
           options={["", ...new Set([runId, ...runs.map((r) => r.run_id)].filter(Boolean))]} style={{ minWidth: 220 }} testid="run-comparar"
           format={(r) => { if (!r) return "Sin comparación"; const x = runs.find((y) => y.run_id === r); return x ? `${x.nombre || r.slice(0, 10)} · ${String(x.creado).slice(0, 16).replace("T", " ")}` : r; }} />}
-        <div className="ctx" style={{ paddingBottom: 9 }}>Gold disponible: {ffecha(data.periodo.gold_min)} → <b>{ffecha(data.periodo.gold_max)}</b> · fuente <b>{data.fuente}</b></div>
         <div className="spacer" />{cargando && <span className="chip">ACTUALIZANDO…</span>}
       </div>
 
+      </details>
       <div className="grid g-kpi" data-testid="kpis-mercado">
-        <Kpi i={0} label={`Valores con cotización · ${ffecha(k.fecha)}`} color="#3b82f6" testid="kpi-cotizan"
-          pie={`${k.valores_al_alza} al alza · ${k.valores_a_la_baja} a la baja · ${k.valores_sin_variacion} sin variación`}>{k.valores_con_cotizacion}</Kpi>
+        <Kpi i={0} label="Valores con cotización" color="#3b82f6" testid="kpi-cotizan" pie={`en la sesión del ${ffecha(k.fecha)}`}>{k.valores_con_cotizacion}</Kpi>
+        <Kpi i={1} label="Subieron / bajaron" color="#60a5fa" testid="kpi-amplitud"
+          pie={`${k.valores_sin_variacion} sin variación${k.valores_al_alza + k.valores_a_la_baja > 0 ? ` · ${Math.round(100 * k.valores_al_alza / (k.valores_al_alza + k.valores_a_la_baja))} % subió` : ""}`}>
+          <span className="pos">{k.valores_al_alza}</span><span className="kpi-sep">/</span><span className="neg">{k.valores_a_la_baja}</span></Kpi>
         <Kpi i={1} label="Mayor alza del día" color="#10b981" testid="kpi-alza" pie={k.mayor_alza?.nemonico ?? "Ningún valor subió"}>
           {k.mayor_alza ? <><ArrowUpRight size={18} /> {fsigno(k.mayor_alza.valor)} %</> : "—"}</Kpi>
         <Kpi i={2} label="Mayor baja del día" color="#e5484d" testid="kpi-baja" pie={k.mayor_baja?.nemonico ?? "Ningún valor bajó"}>
           {k.mayor_baja ? <><ArrowDownRight size={18} /> {fsigno(k.mayor_baja.valor)} %</> : "—"}</Kpi>
-        <Kpi i={3} label="Mayor volatilidad 20 d" color="#a78bfa" testid="kpi-vol" ayuda="Desviación estándar muestral del retorno diario en los últimos 20 días calendario."
-          pie={k.mayor_volatilidad?.nemonico ?? "Sin 20 días previos de cotización (hueco Gold)"}>{k.mayor_volatilidad ? `${fnum(k.mayor_volatilidad.valor)} %` : "n/d"}</Kpi>
+        {k.mayor_volatilidad && <Kpi i={4} label="Mayor volatilidad 20 d" color="#a78bfa" testid="kpi-vol" ayuda="Desviación estándar muestral del retorno diario en los últimos 20 días calendario."
+          pie={k.mayor_volatilidad.nemonico}>{`${fnum(k.mayor_volatilidad.valor)} %`}</Kpi>}
       </div>
 
       {k.monto_por_moneda?.length > 0 && (
-        <div className="montos-linea" data-testid="montos"><span>Monto negociado · {ffecha(k.fecha)}:</span>
+        <details className="market-details"><summary>Monto negociado por moneda</summary><div className="montos-linea" data-testid="montos">
           {k.monto_por_moneda.map((m) => <span key={m.moneda} className={m.moneda === "SIN_MONEDA" ? "aviso-moneda" : ""}
             title={m.moneda === "SIN_MONEDA" ? "Sin moneda en Gold: no se suma con las demás" : "Suma dentro de la misma moneda y fecha"}>
             {MONEDA[m.moneda] ?? m.moneda} <b>{fcorto(m.monto)}</b></span>)}
-        </div>
+        </div></details>
       )}
 
-      <Panel titulo={nemonico ?? "Sin valores"} sub={`Unidad de precio: ${unidad}`}
+      <Panel titulo="Evolución por valor" sub={unidad}
         derecha={<div className="selector-grafico" role="group" aria-label="Indicador del gráfico">
+          <Select label="Valor" value={nemonico ?? ""} options={todosValores.map((v) => v.nemonico)} onChange={elegir} />
           {INDICADORES.map((i) => <button key={i} aria-pressed={indicador === i} onClick={() => setIndicador(i)}>{i}</button>)}
         </div>}>
         {filas.length ? (

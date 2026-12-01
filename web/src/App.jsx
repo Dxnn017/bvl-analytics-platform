@@ -47,13 +47,14 @@ const HUECO_GOLD = ["2025-12-31", "2026-11-27"];
 
 function AvisoGold() {
   return (
-    <div className="franja" role="status" data-testid="aviso-gold">
+    <details className="market-details source-details" data-testid="aviso-gold">
+      <summary>Cobertura de los datos <span>Intervalo sin sesiones registradas</span></summary>
       <Info size={14} aria-hidden="true" />
       <span><b>Datos Gold publicados oficialmente</b> · v02-gold-t21-20261129 · 110 255 registros</span>
       <span className="franja-sep" aria-hidden="true">|</span>
       <span title="Limitación de cobertura de la fuente: el tramo no se rellena ni se interpola.">
         Sin sesiones entre el {ffecha(HUECO_GOLD[0])} y el {ffecha(HUECO_GOLD[1])} (no se rellena)</span>
-    </div>
+    </details>
   );
 }
 
