@@ -5,7 +5,7 @@ import {
   Area, Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import { runsGuardados, useApi } from "../api";
-import { ffecha, fnum, fsigno, ts } from "../format";
+import { fcorto, ffecha, fnum, fsigno, ts } from "../format";
 import { useT } from "../theme";
 import Velas from "../components/Velas";
 import { Aviso, DateField, Intro, Kpi, Lectura, Panel, Select, Skeleton, TooltipCaja } from "../components/ui";
@@ -121,7 +121,7 @@ export default function Mercado({ rev, nav, setNav }) {
   const k = data.kpis;
   const comp = data.comparacion ?? {};
   const elegir = (n) => setNav((x) => ({ ...x, nemonico_mercado: n }));
-  const lista = todos ? porValor : porValor.slice(0, 15);
+  const lista = todos ? porValor : porValor.slice(0, 8);
 
   return (
     <div className="stack">
@@ -140,9 +140,9 @@ export default function Mercado({ rev, nav, setNav }) {
           onChange={(v) => setRango((r) => ({ desde: r.desde || data?.periodo?.desde, hasta: v }))} />
         <Select label="Moneda" value={moneda} onChange={setMoneda} testid="moneda"
           options={["", ...(data?.monedas_disponibles ?? [])]} format={(m) => MONEDAS_FILTRO[m] ?? m} style={{ minWidth: 170 }} />
-        <Select label="Comparar con la ingesta" value={runId} onChange={(r) => setNav((x) => ({ ...x, run_id: r || undefined }))}
+        {(runs.length > 0 || runId) && <Select label="Comparar con la ingesta" value={runId} onChange={(r) => setNav((x) => ({ ...x, run_id: r || undefined }))}
           options={["", ...new Set([runId, ...runs.map((r) => r.run_id)].filter(Boolean))]} style={{ minWidth: 220 }} testid="run-comparar"
-          format={(r) => { if (!r) return "Sin comparación"; const x = runs.find((y) => y.run_id === r); return x ? `${x.nombre || r.slice(0, 10)} · ${String(x.creado).slice(0, 16).replace("T", " ")}` : r; }} />
+          format={(r) => { if (!r) return "Sin comparación"; const x = runs.find((y) => y.run_id === r); return x ? `${x.nombre || r.slice(0, 10)} · ${String(x.creado).slice(0, 16).replace("T", " ")}` : r; }} />}
         <div className="ctx" style={{ paddingBottom: 9 }}>Gold disponible: {ffecha(data.periodo.gold_min)} → <b>{ffecha(data.periodo.gold_max)}</b> · fuente <b>{data.fuente}</b></div>
         <div className="spacer" />{cargando && <span className="chip">ACTUALIZANDO…</span>}
       </div>
@@ -155,14 +155,15 @@ export default function Mercado({ rev, nav, setNav }) {
         <Kpi i={2} label="Mayor baja del día" color="#e5484d" testid="kpi-baja" pie={k.mayor_baja?.nemonico ?? "Ningún valor bajó"}>
           {k.mayor_baja ? <><ArrowDownRight size={18} /> {fsigno(k.mayor_baja.valor)} %</> : "—"}</Kpi>
         <Kpi i={3} label="Mayor volatilidad 20 d" color="#a78bfa" testid="kpi-vol" ayuda="Desviación estándar muestral del retorno diario en los últimos 20 días calendario."
-          pie={k.mayor_volatilidad?.nemonico ?? "—"}>{k.mayor_volatilidad ? `${fnum(k.mayor_volatilidad.valor)} %` : "—"}</Kpi>
+          pie={k.mayor_volatilidad?.nemonico ?? "Sin 20 días previos de cotización (hueco Gold)"}>{k.mayor_volatilidad ? `${fnum(k.mayor_volatilidad.valor)} %` : "n/d"}</Kpi>
       </div>
 
       {k.monto_por_moneda?.length > 0 && (
-        <Lectura titulo={`MONTO NEGOCIADO · ${ffecha(k.fecha)}`} testid="montos" puntos={k.monto_por_moneda.map((m) => ({
-          tipo: m.moneda === "SIN_MONEDA" ? "warn" : "info",
-          texto: <><b>{MONEDA[m.moneda] ?? m.moneda}</b>: {fnum(m.monto, 0)}{m.moneda === "SIN_MONEDA" ? " (sin moneda en Gold: no se suma con las demás)" : ""}</>,
-        }))} decision="Los montos se suman solo dentro de una misma moneda y fecha." />
+        <div className="montos-linea" data-testid="montos"><span>Monto negociado · {ffecha(k.fecha)}:</span>
+          {k.monto_por_moneda.map((m) => <span key={m.moneda} className={m.moneda === "SIN_MONEDA" ? "aviso-moneda" : ""}
+            title={m.moneda === "SIN_MONEDA" ? "Sin moneda en Gold: no se suma con las demás" : "Suma dentro de la misma moneda y fecha"}>
+            {MONEDA[m.moneda] ?? m.moneda} <b>{fcorto(m.monto)}</b></span>)}
+        </div>
       )}
 
       <Panel titulo={nemonico ?? "Sin valores"} sub={`Unidad de precio: ${unidad}`}
@@ -191,7 +192,7 @@ export default function Mercado({ rev, nav, setNav }) {
         derecha={<div className="row">
           <label className="row" style={{ gap: 6, fontSize: 13 }}><input type="checkbox" checked={liquidos} onChange={(e) => setLiquidos(e.target.checked)} data-testid="solo-liquidos" />
             Solo con {MIN_DIAS}+ días de cotización</label>
-          {porValor.length > 15 && <button className="linkbtn" onClick={() => setTodos((t) => !t)}>{todos ? "Ver menos" : `Ver los ${porValor.length}`}</button>}
+          {porValor.length > 8 && <button className="linkbtn" onClick={() => setTodos((t) => !t)}>{todos ? "Ver menos" : `Ver los ${porValor.length}`}</button>}
         </div>}>
         <div className="tablewrap"><table className="t" data-testid="tabla-mercado">
           <thead><tr>{["Valor", "Último cierre", "Fecha", "Retorno del día", "Volatilidad 20 d", "Días con cotización", "Mayor |retorno|"].map((t) => <th key={t}>{t}</th>)}</tr></thead>
@@ -206,7 +207,7 @@ export default function Mercado({ rev, nav, setNav }) {
         </table></div>
       </Panel>
 
-      <Panel titulo="Antes vs. después de la ingesta" sub={comp.run_id ? `run_id ${comp.run_id}` : "Elige una ingesta arriba"}
+      {(comp.disponible || runId) && <Panel titulo="Antes vs. después de la ingesta" sub={comp.run_id ? `run_id ${comp.run_id}` : "Elige una ingesta arriba"}
         derecha={<GitCompareArrows size={16} />}>
         {comp.disponible ? (
           <div className="stack" data-testid="comparacion">
@@ -227,17 +228,17 @@ export default function Mercado({ rev, nav, setNav }) {
             </table></div>}
           </div>
         ) : <p className="dim">{comp.detalle ?? "Cuando una ingesta enviada desde «Cargar datos» llegue a Gold, aquí se comparan sus filas con el Gold previo."}</p>}
-      </Panel>
+      </Panel>}
 
-      <Panel titulo="Concentración entre SAB (HHI)" sub="actividad_sab_diaria" derecha={<Waves size={16} />}>
+      {sabCompleta.length > 0 && <Panel titulo="Concentración entre SAB (HHI)" sub="actividad_sab_diaria" derecha={<Waves size={16} />}>
         {sabCompleta.length ? <>
           <p className="chart-sub">HHI diario solo en fechas con cobertura SAB COMPLETA ({sabCompleta.length} de {data.sab.length} días). 10 000 = una sola SAB concentra todo.</p>
           <GraficoHhi T={T} filas={data.sab.map((s) => (s.estado_cobertura === "COMPLETA" ? s : { ...s, hhi_validado: null }))} />
-        </> : <p className="dim">Sin fechas con cobertura SAB completa en el periodo: el HHI no se muestra para no inducir a error.</p>}
-      </Panel>
+        </> : null}
+      </Panel>}
 
       <details className="interpretacion"><summary>Criterios de cálculo</summary>
-        <ul>{(data.criterios ?? []).map((c) => <li key={c}>{c}</li>)}</ul>
+        <ul>{!sabCompleta.length && <li>HHI entre SAB: sin fechas con cobertura SAB completa en el periodo; no se muestra para no inducir a error.</li>}{(data.criterios ?? []).map((c) => <li key={c}>{c}</li>)}</ul>
       </details>
     </div>
   );

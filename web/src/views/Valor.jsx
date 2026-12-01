@@ -12,18 +12,46 @@ import { Aviso, ClaseBadge, Contador, DateField, Forma, Intro, Kpi, Lectura, Pan
 const ANCHO_Y = 64;
 const SYNC = { syncId: "valor", syncMethod: "value" };
 
-function ticksSemanales(desde, hasta) {
-  const out = [];
-  let t = ts(desde);
-  while (new Date(t).getUTCDay() !== 1) t += 86400000;
-  for (; t <= ts(hasta); t += 7 * 86400000) out.push(t);
-  return out;
+const DIA = 86400000;
+const ANCHO_HUECO = 6 * DIA;   // un tramo sin sesiones en Gold ocupa 6 días en el eje, no meses
+
+// Escala de tiempo con los huecos de Gold comprimidos: c(real) → eje, d(eje) → real.
+export function escalaHuecos(huecos = []) {
+  const hs = huecos.map((h) => [ts(h.desde), ts(h.hasta)]).filter(([a, b]) => b - a > ANCHO_HUECO).sort((x, y) => x[0] - y[0]);
+  const c = (t) => {
+    let off = 0;
+    for (const [a, b] of hs) {
+      if (t >= b) off += b - a - ANCHO_HUECO;
+      else if (t > a) return t - off - (t - a) + ((t - a) / (b - a)) * ANCHO_HUECO;
+    }
+    return t - off;
+  };
+  const d = (x) => {
+    let off = 0;
+    for (const [a, b] of hs) {
+      const ca = a - off;
+      if (x <= ca) break;
+      if (x < ca + ANCHO_HUECO) return a + ((x - ca) / ANCHO_HUECO) * (b - a);
+      off += b - a - ANCHO_HUECO;
+    }
+    return x + off;
+  };
+  return { c, d, hs };
 }
 
-function ejeX(T, desde, hasta, etiquetas = true) {
+function ticksSemanales(desde, hasta, esc) {
+  const out = [];
+  let t = ts(desde);
+  while (new Date(t).getUTCDay() !== 1) t += DIA;
+  for (; t <= ts(hasta); t += 7 * DIA) if (!esc.hs.some(([a, b]) => t > a - 3 * DIA && t < b + 3 * DIA)) out.push(esc.c(t));
+  for (const [a, b] of esc.hs) out.push(esc.c(a), esc.c(b));   // bordes del hueco siempre rotulados
+  return [...new Set(out)].sort((x, y) => x - y);
+}
+
+function ejeX(T, desde, hasta, esc, etiquetas = true) {
   return (
-    <XAxis dataKey="t" type="number" scale="time" domain={[ts(desde), ts(hasta)]} ticks={ticksSemanales(desde, hasta)}
-      tickFormatter={(t) => ffecha(t, { corta: true })} tick={etiquetas} height={etiquetas ? 24 : 4}
+    <XAxis dataKey="t" type="number" scale="time" domain={[esc.c(ts(desde)), esc.c(ts(hasta))]} ticks={ticksSemanales(desde, hasta, esc)}
+      tickFormatter={(t) => ffecha(esc.d(t), { corta: true })} tick={etiquetas} height={etiquetas ? 24 : 4}
       tickLine={false} axisLine={{ stroke: T.axis }} allowDataOverflow />
   );
 }
@@ -80,18 +108,19 @@ export default function Valor({ base, rev, ir, nav, setNav }) {
   const [indicador, cambiarIndicador] = useState("Precio");
   const reducir = useReducedMotion();
   const [crudo, setCrudo] = useState(false);
+  const esc = useMemo(() => escalaHuecos(data?.huecos_mercado ?? []), [data]);
 
   const graf = useMemo(() => {
     if (!data) return null;
-    const filas = data.filas.map((r) => ({ ...r, t: ts(r.fecha) }));
+    const filas = data.filas.map((r) => ({ ...r, tr: ts(r.fecha), t: esc.c(ts(r.fecha)) }));
     // Días hábiles sin cierre del valor + un corte por cada tramo sin sesiones en Gold (la línea no cruza el hueco).
-    const huecos = [...data.sin_cotizacion.map((f) => ({ t: ts(f), hueco: true })),
-      ...(data.huecos_mercado ?? []).map((h) => ({ t: (ts(h.desde) + ts(h.hasta)) / 2, hueco: true }))];
+    const huecos = [...data.sin_cotizacion.map((f) => ({ tr: ts(f), t: esc.c(ts(f)), hueco: true })),
+      ...esc.hs.map(([a, b]) => ({ tr: (a + b) / 2, t: esc.c((a + b) / 2), hueco: true, gold: true }))];
     const todo = [...filas, ...huecos].sort((a, b) => a.t - b.t);
     const pr = filas.filter((r) => r.con_prediccion);
     const obs = filas.filter((r) => r.en_mercado && r.precio_cierre != null);
     return { todo, pr, obs, ult: pr.at(-1), ultObs: obs.at(-1) };
-  }, [data]);
+  }, [data, esc]);
 
   const { data: des } = useApi("desempeno", base, { version: rev });
 
@@ -141,58 +170,58 @@ export default function Valor({ base, rev, ir, nav, setNav }) {
               {["Precio","Riesgo","Monto","Volatilidad","Frecuencia"].map(i=><button key={i} aria-pressed={indicador===i} onClick={()=>cambiarIndicador(i)}>{i}</button>)}
             </div>
             <motion.div key={indicador} className="lienzo" initial={reducir ? false : {opacity:0,y:8}} animate={{opacity:1,y:0}} transition={{duration:.25}}>
-              {indicador==="Precio" && <GraficoBase data={graf.todo} alto={300} titulo={`Precio de cierre · ${moneda}`} sub="Solo cierres observados. Las líneas punteadas marcan días hábiles sin cotización del valor y el área sombreada, el tramo sin sesiones en Gold; la línea no los cruza.">
+              {indicador==="Precio" && <GraficoBase data={graf.todo} alto={300} titulo={`Precio de cierre · ${moneda}`} sub="Solo cierres observados. Líneas punteadas: días hábiles sin cotización del valor. Franja «hueco»: tramo sin sesiones en Gold, comprimido en el eje; la línea no lo cruza.">
               <defs><linearGradient id="relleno-precio" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor={T.price} stopOpacity={.38}/><stop offset="100%" stopColor={T.price} stopOpacity={.02}/></linearGradient></defs>
               <CartesianGrid stroke={T.grid} vertical={false} />
-              {ejeX(T, data.desde, data.hasta)}
+              {ejeX(T, data.desde, data.hasta, esc)}
               <YAxis width={ANCHO_Y} domain={["auto", "auto"]} tickFormatter={(v) => fnum(v, Math.abs(v) < 10 ? 2 : 0)} tickLine={false} axisLine={false} />
-              {data.sin_cotizacion.map((f) => <ReferenceLine key={f} x={ts(f)} stroke={T.gap} strokeDasharray="2 4" />)}
-              {(data.huecos_mercado ?? []).map((h) => <ReferenceArea key={h.desde} x1={ts(h.desde)} x2={ts(h.hasta)} fill={T.gap} fillOpacity={0.12} stroke="none" ifOverflow="hidden"
-                label={{ value: `Sin sesiones en Gold (${ffecha(h.desde, { corta: true })} → ${ffecha(h.hasta, { corta: true })})`, position: "insideTop", fill: T.muted, fontSize: 11 }} />)}
+              {data.sin_cotizacion.map((f) => <ReferenceLine key={f} x={esc.c(ts(f))} stroke={T.gap} strokeDasharray="2 4" />)}
+              {esc.hs.map(([a, b]) => <ReferenceArea key={a} x1={esc.c(a)} x2={esc.c(b)} fill={T.gap} fillOpacity={0.35} stroke="none" ifOverflow="hidden"
+                label={{ value: "hueco", position: "insideTop", fill: T.muted, fontSize: 10 }} />)}
               <Tooltip cursor={cursorDe(T)} content={({ active, payload }) => {
                 const p = payload?.[0]?.payload;
                 if (!active || !p) return null;
-                if (p.hueco) return <TooltipCaja titulo={ffecha(p.t, { larga: true })} filas={[["Estado", "Sin cotización"]]} />;
-                return <TooltipCaja titulo={ffecha(p.t, { larga: true })} filas={[
+                if (p.hueco) return <TooltipCaja titulo={p.gold ? "Tramo sin sesiones en Gold" : ffecha(p.tr, { larga: true })} filas={[["Estado", p.gold ? "Gold sin datos (no se rellena)" : "Sin cotización"]]} />;
+                return <TooltipCaja titulo={ffecha(p.tr, { larga: true })} filas={[
                   [`Cierre (${moneda})`, fnum(p.precio_cierre, 2)], ["Retorno diario", `${fsigno(p.retorno_diario_pct)} %`],
                   [`Monto (${moneda})`, fnum(p.monto_negociado, 0)], p.clase && ["Clase predicha", `${CLASE[p.clase].glifo} ${p.clase}`]]} />;
               }} />
-              <Area fill="url(#relleno-precio)" baseValue="dataMin" dataKey="precio_cierre" stroke={T.price} strokeWidth={3} dot={{ r: 1.8, fill: T.price, strokeWidth: 0 }}
+              <Area fill="url(#relleno-precio)" baseValue="dataMin" dataKey="precio_cierre" stroke={T.price} strokeWidth={3} dot={{ r: 2.6, fill: T.price, strokeWidth: 0 }}
                 activeDot={{ r: 5, stroke: T.surface, strokeWidth: 2 }} connectNulls={false} isAnimationActive={!reducir} animationDuration={900} type="linear" />
             </GraficoBase>}
               {indicador==="Riesgo" && <GraficoBase data={graf.todo} alto={300} titulo="Score de riesgo del modelo · [0–1]" sub="● BAJO  ■ MEDIO  ▲ ALTO. Indicador del modelo, no probabilidad de pérdida.">
               <CartesianGrid stroke={T.grid} vertical={false} />
-              {ejeX(T, data.desde, data.hasta)}
+              {ejeX(T, data.desde, data.hasta, esc)}
               <YAxis width={ANCHO_Y} domain={[0, 1]} ticks={[0, 0.5, 1]} tickFormatter={(v) => fnum(v, 1)} tickLine={false} axisLine={false} />
               <Tooltip cursor={cursorDe(T)} content={({ active, payload }) => {
                 const p = payload?.[0]?.payload;
                 if (!active || !p || p.score_riesgo == null) return null;
-                return <TooltipCaja titulo={`Corte ${ffecha(p.t, { larga: true })}`} filas={[["Clase", `${CLASE[p.clase]?.glifo} ${p.clase}`], ["Score", fnum(p.score_riesgo, 3)]]} />;
+                return <TooltipCaja titulo={`Corte ${ffecha(p.tr, { larga: true })}`} filas={[["Clase", `${CLASE[p.clase]?.glifo} ${p.clase}`], ["Score", fnum(p.score_riesgo, 3)]]} />;
               }} />
               <Line dataKey="score_riesgo" stroke={T.line2} strokeWidth={1.6} dot={<PuntoClase />} activeDot={{ r: 6 }} connectNulls={false} isAnimationActive={!reducir} animationDuration={1000} />
             </GraficoBase>}
               {indicador==="Monto" && <GraficoBase data={graf.todo} alto={300} titulo={`Monto negociado · ${moneda} · diario, sin agregar ni convertir`}>
               <CartesianGrid stroke={T.grid} vertical={false} />
-              {ejeX(T, data.desde, data.hasta)}
+              {ejeX(T, data.desde, data.hasta, esc)}
               <YAxis width={ANCHO_Y} tickFormatter={(v) => fnum(v, 0)} tickLine={false} axisLine={false} tickCount={3} />
               <Tooltip cursor={cursorDe(T)} content={({ active, payload }) => active && payload?.[0]?.payload?.monto_negociado != null
-                ? <TooltipCaja titulo={ffecha(payload[0].payload.t, { larga: true })} filas={[[`Monto (${moneda})`, fnum(payload[0].payload.monto_negociado, 0)]]} /> : null} />
+                ? <TooltipCaja titulo={ffecha(payload[0].payload.tr, { larga: true })} filas={[[`Monto (${moneda})`, fnum(payload[0].payload.monto_negociado, 0)]]} /> : null} />
               <Bar dataKey="monto_negociado" fill={T.monto} maxBarSize={6} radius={[2, 2, 0, 0]} isAnimationActive={!reducir} animationDuration={800} />
             </GraficoBase>}
               {indicador==="Volatilidad" && <GraficoBase data={graf.todo} alto={300} titulo="Volatilidad 20 días · desviación estándar muestral del retorno diario (%)">
               <CartesianGrid stroke={T.grid} vertical={false} />
-              {ejeX(T, data.desde, data.hasta)}
+              {ejeX(T, data.desde, data.hasta, esc)}
               <YAxis width={ANCHO_Y} tickFormatter={(v) => fnum(v, 1)} tickLine={false} axisLine={false} tickCount={3} />
               <Tooltip cursor={cursorDe(T)} content={({ active, payload }) => active && payload?.[0]?.payload?.volatilidad_20d_pct != null
-                ? <TooltipCaja titulo={`Corte ${ffecha(payload[0].payload.t, { larga: true })}`} filas={[["Volatilidad 20d", `${fnum(payload[0].payload.volatilidad_20d_pct, 2)} %`]]} /> : null} />
+                ? <TooltipCaja titulo={`Corte ${ffecha(payload[0].payload.tr, { larga: true })}`} filas={[["Volatilidad 20d", `${fnum(payload[0].payload.volatilidad_20d_pct, 2)} %`]]} /> : null} />
               <Line dataKey="volatilidad_20d_pct" stroke={T.vol} strokeWidth={1.6} dot={false} connectNulls={false} isAnimationActive={!reducir} animationDuration={900} />
             </GraficoBase>}
               {indicador==="Frecuencia" && <GraficoBase data={graf.todo} alto={300} titulo="Frecuencia de cotización · cierres válidos en 20 días calendario ÷ 20">
               <CartesianGrid stroke={T.grid} vertical={false} />
-              {ejeX(T, data.desde, data.hasta)}
+              {ejeX(T, data.desde, data.hasta, esc)}
               <YAxis width={ANCHO_Y} domain={[0, 1]} ticks={[0, 0.5, 1]} tickFormatter={(v) => fnum(v, 1)} tickLine={false} axisLine={false} />
               <Tooltip cursor={cursorDe(T)} content={({ active, payload }) => active && payload?.[0]?.payload?.frecuencia_cotizacion_20d != null
-                ? <TooltipCaja titulo={`Corte ${ffecha(payload[0].payload.t, { larga: true })}`} filas={[["Frecuencia 20d", fnum(payload[0].payload.frecuencia_cotizacion_20d, 2)]]} /> : null} />
+                ? <TooltipCaja titulo={`Corte ${ffecha(payload[0].payload.tr, { larga: true })}`} filas={[["Frecuencia 20d", fnum(payload[0].payload.frecuencia_cotizacion_20d, 2)]]} /> : null} />
               <Line dataKey="frecuencia_cotizacion_20d" stroke={T.freq} strokeWidth={1.6} dot={false} connectNulls={false} isAnimationActive={!reducir} animationDuration={900} />
             </GraficoBase>}
             </motion.div>

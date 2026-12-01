@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
-import { Activity, BarChart3, BellRing, BookOpen, Building2, LayoutDashboard, Moon, PieChart, RefreshCw, Settings2, Sun, Upload, Workflow, X } from "lucide-react";
+import { Activity, BarChart3, BellRing, BookOpen, Building2, Info, LayoutDashboard, Moon, PieChart, RefreshCw, Settings2, Sun, Upload, Workflow, X } from "lucide-react";
 import { useApi } from "./api";
 import { ffecha } from "./format";
 import { TEMAS, TemaContext } from "./theme";
@@ -47,11 +47,13 @@ const HUECO_GOLD = ["2025-12-31", "2026-11-27"];
 
 function AvisoGold() {
   return (
-    <Aviso tipo="info" titulo="Datos Gold oficiales · versión v02-gold-t21-20261129">
-      <span data-testid="aviso-gold">Los indicadores de mercado vienen de <b>gold_analytics</b> (BigQuery), publicados oficialmente
-        el 30/11/2026 con firma de Quality: 110 255 registros reconciliados. Limitación de cobertura: no hay sesiones
-        entre el {ffecha(HUECO_GOLD[0])} y el {ffecha(HUECO_GOLD[1])}; ese tramo no se rellena.</span>
-    </Aviso>
+    <div className="franja" role="status" data-testid="aviso-gold">
+      <Info size={14} aria-hidden="true" />
+      <span><b>Datos Gold publicados oficialmente</b> · v02-gold-t21-20261129 · 110 255 registros</span>
+      <span className="franja-sep" aria-hidden="true">|</span>
+      <span title="Limitación de cobertura de la fuente: el tramo no se rellena ni se interpola.">
+        Sin sesiones entre el {ffecha(HUECO_GOLD[0])} y el {ffecha(HUECO_GOLD[1])} (no se rellena)</span>
+    </div>
   );
 }
 
@@ -259,7 +261,7 @@ export default function App() {
 
         <div className="workspace"><aside className="side-nav">
           <nav className="tabs" role="tablist" aria-label="Vistas">
-            {VISTAS.map((v) => {
+            {VISTAS.filter((v) => salud?.ingesta_habilitada !== false || !["carga", "lotes"].includes(v.id)).map((v) => {
               const Icono = v.icono;
               return (
                 <button key={v.id} role="tab" aria-selected={vista === v.id || (v.id === "alertas" && ["desempeno", "modelo"].includes(vista))} className="tab" onClick={() => ir(v.id)}>
@@ -275,7 +277,7 @@ export default function App() {
         <AnimatePresence>{guia && <motion.div initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }} exit={{ opacity: 0, height: 0 }}>
           <Guia vista={vista} ir={ir} visitadas={visitadas} /></motion.div>}</AnimatePresence>
 
-        {bigquery && <div style={{ marginTop: 10 }}><AvisoGold /></div>}
+        {bigquery && <AvisoGold />}
         {estado?.aviso && necesitaML && <div style={{ margin: "10px 0" }}><Aviso tipo="warn" titulo="Snapshot incoherente">{estado.aviso}</Aviso></div>}
         {necesitaML && error && <div style={{ marginTop: 16 }}><Aviso error={error} /></div>}
         {necesitaML && !error && !estado && <div className="grid g-kpi" style={{ marginTop: 16 }}>{[0, 1, 2, 3].map((i) => <Skeleton key={i} h={96} />)}</div>}

@@ -15,23 +15,38 @@ const COLS = [
   { k: "volatilidad_20d_pct", t: "Vol. 20d (%)", num: true },
 ];
 
+const prop = (d) => (d.evaluados ? d.alto / d.evaluados : 0);
+const HUECO_DIAS = 10;
+
+// Proporción de valores en riesgo alto por corte: comparable aunque cambie cuántos valores cotizan cada día.
 function HistorialAlto({ datos, fecha, onFecha }) {
   const [explorada, explorar] = useState(null);
   const reducir = useReducedMotion();
   const dia = datos.find(d => d.fecha === explorada) ?? datos.find(d => d.fecha === fecha) ?? datos.at(-1);
   if (!dia) return null;
-  const max = Math.max(1, ...datos.map(d => d.alto));
+  const tope = Math.max(0.05, ...datos.map(prop));
+  const escala = Math.ceil(tope * 10) / 10;                          // eje redondo: 50 %, 60 %…
+  const tot = datos.reduce((a, d) => a + d.evaluados, 0);
+  const media = tot ? datos.reduce((a, d) => a + d.alto, 0) / tot : null;
   return <div className="historia" onMouseLeave={() => explorar(null)}>
-    <div className="historia-dato"><strong>{dia.alto}</strong><span>de {dia.evaluados} valores en riesgo alto<br/><b>{ffecha(dia.fecha)}</b></span></div>
+    <div className="historia-dato"><strong>{fpct(prop(dia))}</strong>
+      <span>en riesgo alto · {dia.alto} de {dia.evaluados} valores<br/><b>{ffecha(dia.fecha)}</b>
+        {media != null && <> · media del periodo {fpct(media)}</>}</span></div>
     <div className="historia-plot">
-      <div className="historia-eje"><span>{max}</span><span>0</span></div>
-      <div className="historia-barras">{datos.map((d,i) =>
-        <button key={d.fecha} className={d.fecha===dia.fecha ? "activa" : ""} aria-label={ffecha(d.fecha)+": "+d.alto+" en riesgo alto"} aria-pressed={d.fecha===fecha}
-          onMouseEnter={()=>explorar(d.fecha)} onFocus={()=>explorar(d.fecha)} onBlur={()=>explorar(null)} onClick={()=>onFecha(d.fecha)}>
-          <motion.span initial={reducir ? false : {scaleY:0}} animate={{scaleY:1}}
-            transition={{duration:reducir ? 0 : .45, delay:reducir ? 0 : Math.min(i*.012,.28), ease:[.22,1,.36,1]}}
-            style={{height:(d.alto/max*100)+"%", opacity:d.alto===0 ? 0 : 1}}/>
-        </button>)}</div>
+      <div className="historia-eje"><span>{fpct(escala)}</span><span>{fpct(escala / 2)}</span><span>0 %</span></div>
+      <div className="historia-barras">
+        {media != null && <div className="historia-media" style={{ bottom: (media / escala * 100) + "%" }} aria-hidden="true"><span>media</span></div>}
+        {datos.map((d, i) => {
+          const salto = i > 0 && (new Date(d.fecha) - new Date(datos[i - 1].fecha)) / 864e5 > HUECO_DIAS;
+          return [salto && <div key={d.fecha + "-hueco"} className="historia-hueco" title={`Sin sesiones en Gold entre ${ffecha(datos[i - 1].fecha)} y ${ffecha(d.fecha)}`}><span>hueco</span></div>,
+            <button key={d.fecha} className={d.fecha===dia.fecha ? "activa" : ""} aria-label={`${ffecha(d.fecha)}: ${fpct(prop(d))} en riesgo alto (${d.alto} de ${d.evaluados})`} aria-pressed={d.fecha===fecha}
+              onMouseEnter={()=>explorar(d.fecha)} onFocus={()=>explorar(d.fecha)} onBlur={()=>explorar(null)} onClick={()=>onFecha(d.fecha)}>
+              <motion.span initial={reducir ? false : {scaleY:0}} animate={{scaleY:1}}
+                transition={{duration:reducir ? 0 : .45, delay:reducir ? 0 : Math.min(i*.012,.28), ease:[.22,1,.36,1]}}
+                style={{height:(prop(d)/escala*100)+"%", opacity:d.alto===0 ? 0 : 1}}/>
+            </button>];
+        })}
+      </div>
     </div>
     <div className="historia-fechas"><span>{ffecha(datos[0].fecha)}</span><span>{ffecha(datos.at(-1).fecha)}</span></div>
   </div>;
@@ -136,7 +151,7 @@ export default function Resumen({ base, rev, ir, nav, setNav, etiqueta }) {
           <div className="note" style={{ marginTop: 10 }}>Score: indicador del modelo en [0, 1] (esperanza de la clase ÷ 2). No es probabilidad de pérdida.</div>
         </Panel>
       )}
-      {seccion==="Alertas" && <Panel titulo="Alertas a lo largo del tiempo" sub="Selecciona una barra para consultar ese día">
+      {seccion==="Alertas" && <Panel titulo="Alertas a lo largo del tiempo" sub="% de valores evaluados en riesgo alto por corte · selecciona una barra para consultar ese día">
         <HistorialAlto datos={data.historial} fecha={corte} onFecha={setFecha}/>
       </Panel>}
       {seccion==="Precios" && <ContextoMercado base={base} rev={rev} corte={corte} valores={valores}/>}

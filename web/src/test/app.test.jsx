@@ -169,8 +169,9 @@ describe("web", () => {
     expect(screen.getByTestId("aviso-gold")).toBeTruthy();
     fireEvent.click(screen.getByRole("tab", { name: "Predicciones" }));
     expect((await screen.findByTestId("sin-ml")).textContent).toContain("Aún no hay predicciones ML publicadas.");
-    fireEvent.click(screen.getByRole("tab", { name: "Cargar datos" }));
-    expect(await screen.findByText(/Envío deshabilitado/)).toBeTruthy();
+    // Con la carga deshabilitada, las pestañas de ingesta no se muestran (la web es solo lectura).
+    expect(screen.queryByRole("tab", { name: "Cargar datos" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Seguimiento" })).toBeNull();
   });
 
   it("valida, envía al backend y sigue el lote por su run_id sin autorizar publicaciones", async () => {

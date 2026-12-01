@@ -121,14 +121,13 @@ export default function Alertas({ base, rev, ir, nav, setNav, etiqueta }) {
         respuesta="Para cada valor y fecha, compara la clase que predijo el modelo con el mayor movimiento diario de los 5 días siguientes y clasifica el resultado."
         como={["Elige el periodo y, si quieres, un solo nemónico.", "En el gráfico, cada punto es un corte: más a la derecha, más riesgo estimado; más arriba, mayor movimiento real. Haz clic para ver el detalle.",
           "A la derecha ves día por día qué pasó tras la alerta seleccionada; la línea roja es el umbral de 2,5 %.", "La tabla lista todos los cortes; los pendientes aún no tienen 5 días de datos."]} />
-      <motion.div className="callout" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} data-testid="definicion">
-        <strong>¿Qué significa una alerta alta?</strong>
+      <details className="interpretacion" data-testid="definicion"><summary>¿Qué significa una alerta alta y cómo se evalúa?</summary>
         <p>El modelo espera que el precio pueda subir o bajar <b>{fnum(etiqueta.umbral_alto, 1)} % o más</b> en un solo día durante los próximos {etiqueta.horizonte} días. Por ejemplo, si ayer costaba 100, un cierre de 103 sería un movimiento fuerte.</p>
         <details><summary>Cómo comprobamos si acertó</summary>
           Comparamos los retornos diarios observados con este umbral provisional. Los cortes sin un horizonte completo o sin cotizaciones quedan pendientes.
         </details>
         <EscalaRiesgo umbralMedio={etiqueta.umbral_medio} umbralAlto={etiqueta.umbral_alto} horizonte={etiqueta.horizonte} testid="escala-alertas" />
-      </motion.div>
+      </details>
 
       <div className="row" style={{ alignItems: "flex-end" }}>
         <DateField label="Cortes desde" value={desde} onChange={set("sgDesde")} min={data?.fechas?.at(-1)} max={ultimo} testid="sg-desde" />
