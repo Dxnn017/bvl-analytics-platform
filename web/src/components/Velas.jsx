@@ -33,7 +33,9 @@ export function construirVelas(filas, modo = "D") {
   velas.forEach((v, i) => {
     v.rango = [v.l, v.h];
     v.sube = v.c >= v.o;
-    v.ant = i ? velas[i - 1].c : null;
+    // Sin variación si entre esta vela y la anterior hay un salto (hueco de Gold): no se compara con un cierre de meses atrás.
+    const salto = i ? (new Date(v.fecha) - new Date(velas[i - 1].hasta)) / 86400000 > { D: 10, S: 17, M: 45 }[modo] : false;
+    v.ant = i && !salto ? velas[i - 1].c : null;
     v.var = v.ant ? ((v.c - v.ant) / v.ant) * 100 : null;
     const ventana = velas.slice(Math.max(0, i - 19), i + 1);
     v.media20 = ventana.length === 20 ? ventana.reduce((s, x) => s + x.c, 0) / 20 : null;
@@ -42,19 +44,39 @@ export function construirVelas(filas, modo = "D") {
 }
 
 /** Forma de cada vela: Recharts entrega el rectángulo del rango [mínimo, máximo]; mecha y cuerpo se ubican en él. */
-function Vela({ x, y, width, height, payload }) {
+function Vela({ x, y, width, height, payload, index, activa }) {
   if (!payload || height == null || !Number.isFinite(y)) return null;
   const { o, h, l, c, sube } = payload;
   const color = sube ? SUBE : BAJA;
   const yv = (v) => (h === l ? y : y + ((h - v) / (h - l)) * height);
-  const cx = x + width / 2, ancho = Math.max(2, Math.min(width * 0.7, 14));
-  const top = yv(Math.max(o, c)), alto = Math.max(1, Math.abs(yv(o) - yv(c)));
+  const cx = x + width / 2, ancho = Math.max(3, Math.min(width * 0.72, 22));
+  const top = yv(Math.max(o, c)), alto = Math.max(2, Math.abs(yv(o) - yv(c)));
+  const apagada = activa != null && activa !== index;
   return (
-    <g>
-      <line x1={cx} x2={cx} y1={y} y2={y + height} stroke={color} strokeWidth={1.2} />
-      <rect x={cx - ancho / 2} y={top} width={ancho} height={alto} rx={1} fill={sube ? "var(--panel, transparent)" : color} fillOpacity={sube ? 1 : 0.95} stroke={color} strokeWidth={1.4} />
+    <g opacity={apagada ? 0.45 : 1} style={{ transition: "opacity .15s" }}>
+      <line x1={cx} x2={cx} y1={y} y2={y + height} stroke={color} strokeWidth={1.4} strokeLinecap="round" />
+      <rect x={cx - ancho / 2} y={top} width={ancho} height={alto} rx={2} fill={color} fillOpacity={sube ? 0.18 : 0.9} stroke={color} strokeWidth={1.6} />
     </g>
   );
+}
+
+// Marcas "redondas" del eje de precios (paso 1, 2, 2,5 o 5 × 10^n).
+function marcas(a, b, n = 5) {
+  const crudo = (b - a) / n, e = 10 ** Math.floor(Math.log10(crudo));
+  const paso = [1, 2, 2.5, 5, 10].map((m) => m * e).find((x) => x >= crudo);
+  const ini = Math.ceil(a / paso) * paso, out = [];
+  for (let v = ini; v <= b + 1e-9; v += paso) out.push(Number(v.toFixed(10)));
+  return { ticks: out, paso };
+}
+
+// Saltos de más de 10 días entre velas consecutivas (p. ej. el hueco de Gold): se marcan entre las dos velas.
+function saltos(velas) {
+  const out = [];
+  for (let i = 1; i < velas.length; i++) {
+    const dias = (new Date(velas[i].fecha) - new Date(velas[i - 1].hasta)) / 86400000;
+    if (dias > 10) out.push({ i, dias: Math.round(dias) });
+  }
+  return out;
 }
 
 export default function Velas({ filas, moneda, nemonico }) {
@@ -72,6 +94,12 @@ export default function Velas({ filas, moneda, nemonico }) {
   const sube = velas.filter((x) => x.sube).length;
   const mover = (e) => setActiva(e && e.activeTooltipIndex != null ? Number(e.activeTooltipIndex) : null);
   const ejeX = { dataKey: "fecha", tickLine: false, axisLine: { stroke: T.axis }, tick: { fill: T.ink2, fontSize: 11 }, minTickGap: 36, tickFormatter: fecha };
+  const pad = (max.h - min.l) * 0.1 || max.h * 0.02;
+  const eje = marcas(min.l - pad, max.h + pad);
+  const dominio = [Math.floor((min.l - pad) / eje.paso) * eje.paso, Math.ceil((max.h + pad) / eje.paso) * eje.paso];
+  const ticksY = marcas(dominio[0], dominio[1]).ticks;
+  const decEje = Math.max(0, Math.min(dec, -Math.floor(Math.log10(eje.paso)) + (eje.paso / 10 ** Math.floor(Math.log10(eje.paso)) === 2.5 ? 1 : 0)));
+  const huecos = modo === "D" ? saltos(velas) : [];
 
   return (
     <div data-testid="velas">
@@ -82,8 +110,8 @@ export default function Velas({ filas, moneda, nemonico }) {
           <span>Alto <b style={{ color: SUBE }}>{fnum(v.h, dec)}</b></span>
           <span>Bajo <b style={{ color: BAJA }}>{fnum(v.l, dec)}</b></span>
           <span>Cierre <b style={{ color: v.sube ? SUBE : BAJA }}>{fnum(v.c, dec)}</b></span>
-          <span>Variación <b style={{ color: (v.var ?? 0) >= 0 ? SUBE : BAJA }}>{v.var == null ? "—" : `${fsigno(v.var)} %`}</b></span>
-          <span className="dim">{modo === "D" ? ffecha(v.fecha, { larga: true }) : `${ffecha(v.fecha)} → ${ffecha(v.hasta)} · ${v.sesiones} sesiones`}</span>
+          <span>Variación <b style={{ color: v.var == null ? "var(--ink2)" : v.var >= 0 ? SUBE : BAJA }} title={v.var == null && v !== velas[0] ? "Sin vela previa cercana (hueco de datos)" : undefined}>{v.var == null ? "—" : `${fsigno(v.var)} %`}</b></span>
+          <span className="dim">{modo === "D" ? ffecha(v.fecha, { larga: true }) : `${ffecha(v.fecha)} → ${ffecha(v.hasta)} · ${v.sesiones} ${v.sesiones === 1 ? "sesión" : "sesiones"}`}</span>
         </span>
         <div className="spacer" />
         <div className="selector-grafico" role="group" aria-label="Agrupación de las velas">
@@ -93,11 +121,13 @@ export default function Velas({ filas, moneda, nemonico }) {
       </div>
       <ResponsiveContainer width="100%" height={300}>
         <ComposedChart data={velas} syncId="velas" margin={{ top: 18, right: 64, left: 0, bottom: 0 }} onMouseMove={mover} onMouseLeave={() => setActiva(null)}>
-          <CartesianGrid stroke={T.grid} strokeDasharray="3 3" />
+          <CartesianGrid stroke={T.grid} vertical={false} />
           <XAxis {...ejeX} hide />
-          <YAxis orientation="right" domain={["auto", "auto"]} width={56} tickLine={false} axisLine={false} tick={{ fill: T.ink2, fontSize: 11 }} tickFormatter={(x) => fnum(x, dec)} />
-          <Tooltip cursor={{ stroke: T.muted, strokeDasharray: "3 3" }} content={() => null} />
-          <Bar dataKey="rango" shape={<Vela />} isAnimationActive={false} />
+          <YAxis orientation="right" domain={dominio} ticks={ticksY} allowDataOverflow width={56} tickLine={false} axisLine={false} tick={{ fill: T.ink2, fontSize: 11 }} tickFormatter={(x) => fnum(x, decEje)} />
+          <Tooltip cursor={{ fill: T.cursorFill, stroke: "none" }} content={() => null} />
+          {huecos.map((g) => <ReferenceLine key={g.i} x={velas[g.i].fecha} stroke={T.ink2} strokeDasharray="2 4" strokeOpacity={0.7}
+            label={{ value: `hueco ${g.dias} d`, position: "insideTopRight", fill: T.ink2, fontSize: 10.5, offset: 8 }} />)}
+          <Bar dataKey="rango" shape={(p) => <Vela {...p} activa={activa} />} isAnimationActive={false} />
           {media && <Line dataKey="media20" stroke={T.vol} strokeWidth={1.5} dot={false} connectNulls isAnimationActive={false} name="Media 20" />}
           <ReferenceLine y={ultima.c} stroke={T.muted} strokeDasharray="4 4"
             label={({ viewBox }) => viewBox ? (
@@ -114,15 +144,17 @@ export default function Velas({ filas, moneda, nemonico }) {
           <XAxis {...ejeX} />
           <YAxis orientation="right" width={56} tickLine={false} axisLine={false} tick={{ fill: T.ink2, fontSize: 10 }} tickCount={2}
             tickFormatter={(x) => (x >= 1e6 ? `${fnum(x / 1e6, 1)} M` : x >= 1e3 ? `${fnum(x / 1e3, 0)} mil` : fnum(x, 0))} />
-          <Tooltip cursor={{ fill: T.cursorFill }} content={() => null} />
-          <Bar dataKey="monto" isAnimationActive={false} maxBarSize={14}>{velas.map((x, i) => <Cell key={i} fill={x.sube ? SUBE : BAJA} fillOpacity={0.45} />)}</Bar>
+          <Tooltip cursor={{ fill: T.cursorFill, stroke: "none" }} content={() => null} />
+          <Bar dataKey="monto" isAnimationActive={false} maxBarSize={22} radius={[2, 2, 0, 0]}>{velas.map((x, i) => <Cell key={i} fill={x.sube ? SUBE : BAJA} fillOpacity={activa == null ? 0.5 : activa === i ? 0.9 : 0.25} />)}</Bar>
         </BarChart>
       </ResponsiveContainer>
-      <p className="chart-sub" style={{ marginTop: 6 }}>
-        {velas.length} velas {AGRUPACIONES[modo].toLowerCase()}s · {sube} al alza y {velas.length - sube} a la baja · máximo {fnum(max.h, dec)} el {ffecha(max.fecha)},
-        mínimo {fnum(min.l, dec)} el {ffecha(min.fecha)} · precios en {moneda} · panel inferior: monto negociado.
-        Vela hueca = cerró sobre la apertura; rellena = cerró por debajo; las mechas marcan el máximo y el mínimo.
-      </p>
+      <div className="velas-pie">
+        <span><i className="vela-ico sube" /> Cerró arriba de la apertura</span>
+        <span><i className="vela-ico baja" /> Cerró abajo</span>
+        <span><i className="mecha-ico" /> Mecha: máximo y mínimo</span>
+        {media && <span><i className="media-ico" /> Media de 20 velas</span>}
+        <span className="dim">{velas.length} velas {AGRUPACIONES[modo].toLowerCase()}s · {sube} al alza, {velas.length - sube} a la baja · precios en {moneda} · abajo: monto negociado</span>
+      </div>
     </div>
   );
 }

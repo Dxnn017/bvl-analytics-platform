@@ -509,3 +509,11 @@ table.t td .trunc { display: inline-block; max-width: 30ch; overflow: hidden; te
 .g-kpi:has(> :nth-child(4):last-child) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 1100px) { .g-kpi:has(> :nth-child(4):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 480px) { .g-kpi:has(> :nth-child(4):last-child) { grid-template-columns: 1fr; } }
+/* Velas: leyenda compacta */
+.velas-pie { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin-top: 8px; font-size: 12px; color: var(--ink2); }
+.velas-pie span { display: inline-flex; align-items: center; gap: 6px; }
+.vela-ico { display: inline-block; width: 8px; height: 13px; border-radius: 2px; border: 1.6px solid; }
+.vela-ico.sube { border-color: #14a38b; background: rgba(20, 163, 139, .18); }
+.vela-ico.baja { border-color: #e5484d; background: #e5484d; }
+.mecha-ico { display: inline-block; width: 2px; height: 14px; background: var(--ink2); border-radius: 1px; }
+.media-ico { display: inline-block; width: 16px; height: 2px; background: var(--vol, #a78bfa); border-radius: 1px; }
