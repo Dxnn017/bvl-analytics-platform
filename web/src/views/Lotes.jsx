@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { CheckCircle2, CircleDashed, Clock3, Loader2, MinusCircle, ShieldAlert, Upload, Workflow, XCircle } from "lucide-react";
+import { BarChart3, BellRing, CheckCircle2, CircleDashed, Clock3, Download, LayoutDashboard, Loader2, MinusCircle, PieChart, ShieldAlert, Upload, Workflow, XCircle } from "lucide-react";
 import { enviarArchivo, guardarRun, runsGuardados, useApi } from "../api";
 import { ffecha, fnum } from "../format";
 import { useT } from "../theme";
@@ -50,7 +50,57 @@ function Ciclo({ estado, validado = true }) {
 const ETIQUETAS = { filas_lote: "Filas del lote", repetidas_lote: "Repetidas en el lote", nuevas: "Nuevas", corregidas: "Corregidas",
   sin_cambio: "Sin cambio", silver_antes: "Filas en Silver antes", inserted: "Insertadas en Gold", updated: "Actualizadas en Gold",
   unchanged: "Sin cambio en Gold", deleted: "Eliminadas", affected_keys: "Claves afectadas", rows_before: "Filas Gold antes",
-  rows_after_candidate: "Filas Gold después" };
+  rows_after_candidate: "Filas Gold después", filas: "Filas", predicciones_nuevas: "Predicciones nuevas",
+  predicciones_actualizadas: "Re-versionadas (nueva versión Gold)", cambios_clase: "Cambios de clase",
+  cuarentena: "En cuarentena (valor sin ficha Gold)", excluidas: "En cuarentena (valor sin ficha Gold)" };
+
+// Etapas del pipeline automático (orquestador local, mismo contrato que Cloud Workflows).
+const PIPELINE = [
+  ["RECIBIDO", "Landing", "Original guardado sin sobrescribir"],
+  ["BRONZE", "Bronze", "Copia inmutable verificada con SHA-256"],
+  ["SILVER", "Silver", "Registros normalizados"],
+  ["QUALITY", "Quality", "Contrato, claves, fechas y ficha del valor"],
+  ["GOLD", "Gold", "Snapshot nuevo: Gold vigente + lote"],
+  ["ML", "ML", "Random Forest (Spark MLlib) predice el riesgo"],
+  ["WEB", "Web", "Mercado, Analítica y Predicciones actualizadas"],
+];
+
+function Pipeline({ data }) {
+  const etapas = data.etapas ?? [];
+  const terminado = ["PUBLICADO", "PROCESADO", "SIN_CAMBIOS"].includes(data.estado) && data.workflow?.estado !== "ACTIVE";
+  const paso = data.workflow?.paso;
+  const fallo = etapas.find((e) => ["RECHAZADO", "FALLIDO"].includes(e.estado));
+  const idxPaso = PIPELINE.findIndex(([k]) => k === paso);
+  return <ol className="ciclo pipeline-vivo" data-testid="pipeline">
+    {PIPELINE.map(([k, t, d], i) => {
+      const e = etapas.find((x) => x.etapa === k);
+      const ok = k === "RECIBIDO" ? !!data.landing_uri : k === "WEB" ? data.estado === "PUBLICADO" && terminado : e?.estado === "OK";
+      const omitido = e?.estado === "OMITIDO";
+      const mal = fallo && (fallo.etapa === k || (k === "QUALITY" && fallo.etapa === "QUALITY"));
+      const activo = !terminado && !fallo && (i === idxPaso || (idxPaso < 0 && i === 1 && data.estado === "EN_PROCESO"));
+      return <li key={k} className={`${ok ? "hecho" : ""} ${activo ? "activo" : ""} ${mal ? "rechazado" : ""}`}>
+        <span className="punto">{ok ? "✓" : mal ? "✕" : activo ? <Loader2 size={12} className="gira" /> : i + 1}</span>
+        <b>{t}</b><small>{omitido ? "Omitido" : mal ? (fallo.motivo ?? "Rechazado").slice(0, 90) : d}</small></li>;
+    })}
+  </ol>;
+}
+
+function Resultados({ ir, data }) {
+  const ml = (data.etapas ?? []).find((e) => e.etapa === "ML" && e.estado === "OK");
+  const gold = (data.etapas ?? []).find((e) => e.etapa === "GOLD");
+  const qa = (data.etapas ?? []).find((e) => e.etapa === "QUALITY");
+  return <Panel titulo="Resultados ya visibles en la web" sub={`run_id ${data.run_id}`}>
+    <p>Gold incorporó <b>{fnum(gold?.nuevas ?? 0, 0)}</b> cotizaciones nuevas y <b>{fnum(gold?.corregidas ?? 0, 0)}</b> corregidas
+      {ml && <> · el modelo <b>{ml.modelo}</b> publicó <b>{fnum(ml.predicciones_nuevas ?? 0, 0)}</b> predicciones nuevas{ml.corte_max && <> hasta el corte <b>{ffecha(ml.corte_max)}</b></>}</>}.</p>
+    {qa?.cuarentena > 0 && <p className="muted">Quality dejó en cuarentena <b>{fnum(qa.cuarentena, 0)}</b> fila(s) de valores sin ficha en Gold (RUC/ISIN): {(qa.valores_sin_ficha ?? []).join(", ")}. No se inventa su ficha; el resto del lote sí entró.</p>}
+    <div className="row" style={{ flexWrap: "wrap" }}>
+      <button className="btn primary" onClick={() => ir("mercado", { run_id: data.run_id })}><BarChart3 size={14} /> Mercado: antes vs. después</button>
+      <button className="btn" onClick={() => ir("resumen")}><LayoutDashboard size={14} /> Riesgo del día</button>
+      <button className="btn" onClick={() => ir("alertas")}><BellRing size={14} /> Predicciones</button>
+      <button className="btn" onClick={() => ir("analitica")}><PieChart size={14} /> Analítica</button>
+    </div>
+  </Panel>;
+}
 
 function Conteos({ datos, testid }) {
   const filas = Object.entries(datos || {}).filter(([, v]) => typeof v === "number");
@@ -100,6 +150,22 @@ export function Carga({ ir, salud }) {
   const [error, fallo] = useState(null);
   const [ocupado, trabajar] = useState("");
   const habilitada = !!salud?.ingesta_habilitada;
+  const local = salud?.env === "local" && habilitada;
+
+  async function descargarEjemplo() {
+    trabajar("ejemplo"); fallo(null);
+    try {
+      const r = await fetch("/api/ingesta/ejemplo");
+      if (!r.ok) { const c = await r.json().catch(() => null); throw new Error(c?.error ?? `Error ${r.status}`); }
+      const nombre = (r.headers.get("Content-Disposition") ?? "").match(/filename="([^"]+)"/)?.[1] ?? "cotizaciones_ejemplo.json";
+      const blob = await r.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = nombre; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      // Se deja también seleccionado para validar y enviar sin buscarlo en Descargas.
+      elegir(new File([blob], nombre, { type: "application/json" })); setInforme(null); setEnvio(null);
+    } catch (e) { fallo(e); } finally { trabajar(""); }
+  }
 
   async function correr(tipo, fn) {
     trabajar(tipo); fallo(null);
@@ -110,15 +176,23 @@ export function Carga({ ir, salud }) {
     const r = await enviarArchivo("ingesta/cotizaciones-json", archivo);
     guardarRun(r);
     setEnvio(r);
+    // Modo local: el pipeline arranca solo; se pasa al seguimiento en vivo.
+    if (local && r.run_id && r.estado !== "RECHAZADO") ir("lotes", { lote: r.run_id });
   });
   const id = envio?.seguimiento_id ?? envio?.run_id;
 
   return <section className="stack">
-    <Intro icono={Upload} pregunta="Cargar cotizaciones"
+    {local ? <Intro icono={Upload} pregunta="Cargar cotizaciones · pipeline automático"
+      respuesta="Sube el JSON de cotizaciones (formato SMV/BVL, lista «Resultado»). Al enviarlo, el pipeline se ejecuta solo de punta a punta y la web se actualiza con el resultado."
+      como={["1. Validar: prevalidación oficial F8 (no guarda nada).",
+        "2. Enviar: landing → Bronze → Silver → Quality → Gold → ML (Random Forest de Spark MLlib) → publicación.",
+        "3. Seguimiento muestra cada etapa en vivo; al terminar, Mercado, Analítica y Predicciones ya incluyen el lote.",
+        salud?.gold_real ? "Corre sobre una copia local del Gold real (exportado de BigQuery); no modifica BigQuery." : "Corre sobre la muestra sintética local."]} />
+    : <Intro icono={Upload} pregunta="Cargar cotizaciones"
       respuesta="Sube el JSON original de cotizaciones (SMV o boletín BVL, lista «Resultado»). Se valida con la prevalidación oficial F8; al enviarlo, el backend deposita el original en el landing de Bronze sin sobrescribir nada."
       como={["Validar no guarda nada.",
         "Enviar deja el archivo en el landing. La orquestación aprobada por Quality lo promueve a Bronze, asigna el run_id y lo procesa.",
-        "La web no escribe en Silver ni Gold, no genera run_id oficiales ni autoriza publicaciones."]} />
+        "La web no escribe en Silver ni Gold, no genera run_id oficiales ni autoriza publicaciones."]} />}
     {salud && !habilitada && <Aviso tipo="warn" titulo="Envío deshabilitado (modo solo lectura)">
       El backend lee BigQuery sin landing configurado. Puedes validar archivos; el envío se activa en el despliegue con BVL_ENV=gcp y BRONZE_LANDING_BUCKET.</Aviso>}
     <Panel titulo="Archivo de cotizaciones" sub={`JSON · máximo ${Math.round((salud?.limite_mib ?? 25))} MiB`}>
@@ -128,8 +202,12 @@ export function Carga({ ir, salud }) {
       <div className="row">
         <button className="btn" disabled={!archivo || !!ocupado} onClick={validar} data-testid="validar">{ocupado === "validar" ? "Validando…" : "Validar archivo"}</button>
         <button className="btn primary" disabled={!archivo || !informe?.valido || !habilitada || !!ocupado || !!envio} onClick={enviar} data-testid="enviar">
-          {ocupado === "enviar" ? "Enviando…" : "Enviar a procesamiento"}</button>
+          {ocupado === "enviar" ? "Enviando…" : local ? "Enviar y ejecutar el pipeline" : "Enviar a procesamiento"}</button>
+        {local && <><div className="spacer" /><button className="btn" disabled={!!ocupado} onClick={descargarEjemplo} data-testid="ejemplo"
+          title="Genera un JSON válido para la sesión siguiente a la última de Gold, con los valores activos de las últimas sesiones (≈ una sesión típica)">
+          <Download size={14} /> {ocupado === "ejemplo" ? "Generando…" : "Descargar archivo de ejemplo"}</button></>}
       </div>
+      {archivo && <p className="dim" data-testid="archivo-elegido">Archivo: <b>{archivo.name}</b> · {fnum(archivo.size / 1024, 1)} KB</p>}
     </Panel>
     {error && <Aviso error={error} />}
     {informe && !envio && <Panel titulo={informe.valido ? "Archivo válido" : "Archivo rechazado"} sub={informe.nombre}
@@ -169,20 +247,21 @@ export function Seguimiento({ nav, setNav, ir, onPublicado }) {
   const runId = nav.lote ?? runs[0]?.run_id;
   const { data, error, cargando } = useApi(`ingesta/estado/${encodeURIComponent(runId ?? "")}`, {}, { activo: !!runId, version: rev });
   useEffect(() => {
-    if (!data || !["EN_PROCESO", "RECIBIDO", "PROCESADO"].includes(data.estado)) return undefined;
-    const t = setInterval(() => { if (!document.hidden) cambiar((n) => n + 1); }, 15000);
+    const vivo = ["EN_PROCESO", "RECIBIDO", "PROCESADO"].includes(data?.estado) || data?.workflow?.estado === "ACTIVE" || data?.workflow?.estado === "QUEUED";
+    if (!data || !vivo) return undefined;
+    const t = setInterval(() => { if (!document.hidden) cambiar((n) => n + 1); }, data.workflow ? 3000 : 15000);
     return () => clearInterval(t);
-  }, [data?.estado, runId]);
+  }, [data?.estado, data?.workflow?.estado, runId]);
   // Al confirmarse la publicación, se vacían las cachés del backend para que Mercado, Analítica y
   // Predicciones lean el Gold recién publicado sin recargar a mano.
   const anterior = useRef({});
-  const [actualizado, setActualizado] = useState(false);
+  const [loteActualizado, setLoteActualizado] = useState(null);
   useEffect(() => {
-    if (!data?.estado) return;
+    if (!data?.estado || ![data.run_id, data.seguimiento_id].includes(runId)) return;
     const previo = anterior.current[runId];
     anterior.current[runId] = data.estado;
-    if (data.estado === "PUBLICADO" && previo && previo !== "PUBLICADO") {
-      fetch("/api/refrescar", { method: "POST" }).then(() => { setActualizado(true); onPublicado?.(); }).catch(() => {});
+    if (data.estado === "PUBLICADO" && previo !== "PUBLICADO") {
+      fetch("/api/refrescar", { method: "POST" }).then((r) => { if (r.ok) { setLoteActualizado(runId); onPublicado?.(); } }).catch(() => {});
     }
   }, [data?.estado, runId]);
   const opciones = [...new Set([runId, ...runs.map((r) => r.run_id)].filter(Boolean))];
@@ -207,12 +286,12 @@ export function Seguimiento({ nav, setNav, ir, onPublicado }) {
     {data && <>
       <Panel titulo={data.nombre_archivo ?? data.run_id ?? data.seguimiento_id} sub={data.run_id ? `run_id ${data.run_id}` : `preflight_id ${data.seguimiento_id}`}
         derecha={<EstadoBadge estado={data.estado} />}>
-        <Ciclo estado={data.estado} validado={data.fase !== "VALIDACION_ENTRADA" && data.fase !== "PREVALIDACION_F8"} />
+        {data.workflow ? <Pipeline data={data} /> : <Ciclo estado={data.estado} validado={data.fase !== "VALIDACION_ENTRADA" && data.fase !== "PREVALIDACION_F8"} />}
         <p>Fase <b>{String(data.fase ?? "—").replaceAll("_", " ")}</b>
           {data.solicitado_utc && <> · recibido {String(data.solicitado_utc).slice(0, 19).replace("T", " ")} UTC</>}
           {data.consultado_utc && <> · consultado {String(data.consultado_utc).slice(11, 19)} UTC</>}</p>
         {data.motivo && <Aviso tipo={data.estado === "RECHAZADO" ? "error" : "info"} titulo={data.estado === "RECHAZADO" ? "Motivo" : "Pendiente"}>{data.motivo}</Aviso>}
-        {actualizado && <Aviso tipo="info" titulo="Indicadores actualizados">Gold confirmó la publicación: Mercado, Analítica y Predicciones ya leen los datos nuevos.</Aviso>}
+        {data.estado === "PUBLICADO" && loteActualizado === runId && <Aviso tipo="info" titulo="Indicadores actualizados">Mercado y Analítica volverán a consultar Gold. Las predicciones corresponden a la última corrida de ML publicada.</Aviso>}
         {data.estado === "PROCESADO" && <Aviso tipo="warn" titulo="Aún no publicado">Los datos de este lote no se muestran como disponibles en Gold/BigQuery hasta la confirmación oficial de publicación.</Aviso>}
         {data.informe && <Informe informe={data.informe} />}
         {data.workflow && <p className="dim">Workflow: {data.workflow.estado}{data.workflow.paso ? ` · paso ${data.workflow.paso}` : ""}{data.workflow.error ? ` · ${data.workflow.error}` : ""}</p>}
@@ -222,6 +301,7 @@ export function Seguimiento({ nav, setNav, ir, onPublicado }) {
           {data.estado === "PUBLICADO" && <button className="btn" onClick={() => ir("alertas")}>Ver predicciones →</button>}
         </div>
       </Panel>
+      {data.workflow && data.estado === "PUBLICADO" && data.workflow.estado !== "ACTIVE" && <Resultados ir={ir} data={data} />}
       <Etapas etapas={data.etapas} />
       {s && <Panel titulo="Resultado Silver F8" sub={`${s.estado_oficial} · intento ${s.attempt_id}`}>
         <Conteos datos={s.conteos} testid="conteos-silver" />

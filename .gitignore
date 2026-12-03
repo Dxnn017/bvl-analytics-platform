@@ -44,3 +44,9 @@ outputs/entrega_f8_ml/
 
 # Predicciones ML locales empaquetadas para la imagen web (se regeneran con ops/web/preparar_ml_web.py)
 ml_web/
+ops/pipeline_web/base/
+
+# Claves locales (no subir)
+.env.local
+# Descargas de la API de la BVL (se regeneran con scripts/ingestion/bvl_dataondemand.py)
+outputs/bvl_*/

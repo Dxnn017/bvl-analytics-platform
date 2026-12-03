@@ -107,6 +107,9 @@ class ConsultasLocal:
             entrada = hist[-1]
         if entrada is None:
             return None, dict(modo="sin_ingesta", detalle="Aún no hay una ingesta procesada en Gold local.")
+        if not (Path(entrada["antes"]) / f"{L.MERCADO}.csv").is_file():
+            return None, dict(modo="depurado", run_id=entrada["run_id"],
+                              detalle="El snapshot previo de ese lote ya se depuró (se conservan el vigente y el anterior).")
         df = self._csv(Path(entrada["antes"]), L.MERCADO, COLS_MERCADO)
         return self._filtrar(df, desde, hasta, nemonicos), dict(
             modo="snapshots", run_id=entrada["run_id"], referencia=entrada["creado"],

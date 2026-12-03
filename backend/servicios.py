@@ -45,12 +45,16 @@ class ErrorOrquestacion(RuntimeError):
     pass
 
 
+class ErrorOcupado(RuntimeError):
+    """El pipeline de la web procesa otro lote (modo BVL_WEB_PIPELINE: uno a la vez)."""
+
+
 def _ahora():
     return datetime.now(timezone.utc).isoformat()
 
 
 # Sesiones mínimas de la ventana por defecto de Mercado (series, velas y volatilidad).
-MIN_SESIONES = 20
+MIN_SESIONES = 60
 
 def _fecha(v, nombre):
     if v in (None, ""):
@@ -178,6 +182,11 @@ class ServicioBackend:
             previo = A.leer_json(self.almacen, self._ruta_manifiesto(run_id))
             if previo is not None:                         # mismo archivo: idempotente
                 return dict(previo, estado=self.estado(run_id)["estado"], repetido=True)
+        if self.cfg.web_pipeline and hasattr(self.workflows, "en_curso"):
+            from backend import persistencia
+            ocupado = self.workflows.en_curso() or ("guardando el lote anterior" if persistencia.ocupado(self.cfg.raiz_local) else None)
+            if ocupado and ocupado != run_id:
+                raise ErrorOcupado(f"Hay un lote en proceso (run_id {ocupado}). Espera a que termine (≈1–2 min) y vuelve a enviar.")
         ruta = self._pref(f"run_id={run_id}/cotizaciones_{sha}.json")
         try:
             landing = self.almacen.crear(ruta, contenido, metadatos=dict(run_id=run_id, sha256=sha, origen="bvl-app"))
@@ -363,6 +372,8 @@ class ServicioBackend:
         """Las tablas Gold cambian solo con una publicación: se cachean 10 min por periodo."""
         cache = self.__dict__.setdefault("_cache_analitica", {})
         ttl = ttl or int(os.getenv("BVL_CACHE_TTL", "600"))
+        if not self.cfg.lee_bigquery and hasattr(self.consultas, "gold_actual"):
+            clave = (clave, str(self.consultas.gold_actual()))   # local: cada ingesta publica un snapshot nuevo
         hit = cache.get(clave)
         if hit and (datetime.now(timezone.utc) - hit[0]).total_seconds() < ttl:
             return hit[1]
@@ -476,5 +487,5 @@ class ServicioBackend:
         return out
 
 
-__all__ = ["ServicioBackend", "NoEncontrado", "ErrorParametro", "ErrorOrquestacion", "ErrorConfiguracion",
+__all__ = ["ServicioBackend", "NoEncontrado", "ErrorParametro", "ErrorOrquestacion", "ErrorOcupado", "ErrorConfiguracion",
            "EN_PROCESO", "RECHAZADO", "PROCESADO", "PUBLICADO"]

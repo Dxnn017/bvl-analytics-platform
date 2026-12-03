@@ -1,4 +1,129 @@
-# BigData---Bolsa-de-Valores
+# BVL/Riesgo — Big Data y Machine Learning sobre la Bolsa de Valores de Lima
+
+Plataforma académica que lleva las cotizaciones de la BVL por un pipeline de datos por capas
+(**landing → Bronze → Silver → Quality → Gold**), entrena un **Random Forest con PySpark MLlib** que predice el
+riesgo de movimiento de cada valor (BAJO / MEDIO / ALTO) y muestra todo en una web React con un asistente de IA.
+
+**Web pública:** https://bvl-web-acyf37cj4a-tl.a.run.app
+
+| Qué quieres hacer | Dónde |
+|---|---|
+| Ver el mercado, el riesgo del día y las predicciones | [La web](#la-web) |
+| Subir un archivo y verlo recorrer el pipeline | [Cargar datos](#cargar-datos-archivo--pipeline-automático--web) |
+| Preguntar qué significa un resultado | [Asistente](#asistente-de-interpretación-gemini) |
+| Descargar cotizaciones oficiales de la BVL | [Datos de la BVL](#descargar-cotizaciones-oficiales-de-la-bvl) |
+| Correrlo en tu PC | [Ejecutar en local](#ejecutar-en-local) |
+| Publicar una versión nueva | [Desplegar](#desplegar-en-cloud-run-bvl-web) |
+| Detalle técnico (contrato Gold–ML, etiqueta, auditoría) | [Documentación técnica](#documentación-técnica) |
+
+### La web
+
+| Vista | Qué muestra |
+|---|---|
+| **Mercado** | KPIs de la última sesión (valores negociados, alzas/bajas, mayor alza y baja), precio, retorno y volatilidad 20 d por valor, y comparación antes vs. después de una carga. |
+| **Analítica** | Actividad mensual y anual, distribución de retornos, riesgo vs. retorno, intermediarios SAB y ratios de empresas. |
+| **Riesgo del día** | Clase de riesgo predicha y score de cada valor en una fecha de corte. |
+| **Por valor** | Serie de un valor con su predicción en cada corte. |
+| **Empresas** | Informes financieros trimestrales de los emisores. |
+| **Predicciones** | Cada alerta contrastada con lo que pasó los 5 días siguientes; desempeño del modelo (precisión, recall, F1, lift) y cómo funciona. |
+| **Cargar datos · Seguimiento** | Subida de un JSON de cotizaciones y su recorrido en vivo por el pipeline. |
+| **✨ Asistente** (botón flotante) | Chat que explica la web y ayuda a interpretar los resultados con los datos actuales. |
+
+Datos: copia de solo lectura del Gold oficial de BigQuery (`gold_analytics`, versión `v02-gold-t21-20261129`,
+2021-01-04 → 2026-11-27) más las cotizaciones que se carguen desde la web. Modelo: `rf-bvl-gold-v3`
+(entrenado hasta 2024-12-31 y evaluado después; F1 de la clase ALTO ≈ 0,63, lift ≈ 1,9).
+El score es un indicador del modelo, no una probabilidad de pérdida ni una recomendación de inversión.
+
+### Cargar datos: archivo → pipeline automático → web
+
+1. Abrir **Cargar datos** y elegir un JSON de cotizaciones SMV/BVL (o **Descargar archivo de ejemplo**).
+2. **Validar**: revisa formato, columnas, fechas, duplicados y claves (no carga nada).
+3. **Enviar y ejecutar el pipeline**: la web pasa a **Seguimiento** y muestra en vivo las 7 etapas
+   (≈ 1 min): Landing (original sin sobrescribir) → Bronze (copia inmutable con SHA-256) → Silver (normalizado) →
+   Quality (reglas) → Gold (snapshot nuevo = Gold vigente + lote) → ML (Random Forest, mismo corte de entrenamiento)
+   → Web.
+4. Al terminar, Mercado, Analítica, Riesgo del día y Predicciones ya incluyen el lote.
+
+Reglas: una fila existente con precios distintos se cuenta como **corregida** y una igual como **sin cambio**
+(no se duplica); el mismo archivo subido dos veces no se reprocesa; las fechas futuras se rechazan; los valores sin
+ficha en Gold (RUC/ISIN) quedan en **cuarentena** y el resto del lote entra. Un lote a la vez (si hay otro en
+proceso, la web pide esperar). Límite: 25 MB por archivo (un año completo de la BVL ocupa ≈ 11 MB).
+
+Formato: `{"Resultado": [ ... ]}` con los campos `FechaCotizacion, Valor, Descripcion, FechaAnterior,
+Cierre_Anterior, Cierre_Actual, Apertura_Actual, Maxima_Actual, Minima_Actual, Promedio_Actual, Monto_Negociado,
+FechaRegistro` (fechas `dd/MM/yyyy`, montos en soles como en Gold).
+
+Los lotes se guardan en `gs://bvl-analytics-2026-pipeline-web` y se recuperan solos si Cloud Run reinicia la
+instancia (`backend/persistencia.py`). No se escribe en las tablas oficiales de BigQuery.
+Código: `backend/pipeline_web.py`, `backend/orquestador_local.py`, `web/src/views/Lotes.jsx`.
+
+### Asistente de interpretación (Gemini)
+
+Botón **✨ Asistente** abajo a la derecha. Responde en español preguntas como «¿qué valores debería mirar hoy?»,
+«¿qué tan confiable es el modelo?» o «¿por qué BAP tiene esa clase de riesgo?». Antes de responder lee los datos
+actuales con herramientas de **solo lectura** (riesgo del día, historial de un valor, desempeño del modelo, alertas
+evaluadas, mercado, estado de cargas, búsqueda de nemónicos) e indica qué consultó. No recomienda comprar ni vender.
+
+- Modelo `gemini-3.5-flash`, con `gemini-3.5-flash-lite` de respaldo si el principal está saturado.
+- Límites (el link es público): 15 preguntas cada 10 min por persona y 400 al día.
+- Clave: variable `GEMINI_API_KEY`. En local va en `.env.local` (ignorado por git):
+  `GEMINI_API_KEY=<tu clave>`. **Nunca subir la clave al repositorio.**
+- Código: `backend/asistente.py` (`POST /api/asistente`) y `web/src/components/Asistente.jsx`.
+
+### Descargar cotizaciones oficiales de la BVL
+
+`scripts/ingestion/bvl_dataondemand.py` descarga las cotizaciones diarias de la API pública que usa
+bvl.com.pe (`dataondemand.bvl.com.pe`) y las deja en el formato de **Cargar datos**, un archivo por mes, ya
+validados y con `manifiesto.json` (fuente, filas, SHA-256). Verificado contra Gold: el 30/12/2025 cierre, cierre
+anterior, apertura y monto coinciden exactamente.
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.ingestion.bvl_dataondemand --desde 2026-01-01 --hasta 2026-12-01 --salida outputs\bvl_2026
+```
+
+Los archivos (`outputs/bvl_*`, ignorados por git) se suben desde la web en orden cronológico. Fuente: Bolsa de
+Valores de Lima.
+
+### Ejecutar en local
+
+Requisitos: Python 3.12 con `.venv`, Java 17, Node 22+ y, en Windows, `.venv/hadoop` (winutils para Spark).
+
+```powershell
+cd "<carpeta del proyecto>\bvl-analytics-platform"
+powershell -ExecutionPolicy Bypass -File .\pipeline_web.ps1            # http://localhost:8095 (-Limpiar vuelve a la base)
+```
+
+Pruebas:
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider --basetemp "$env:TEMP\pytest-bvl"
+cd web; npx vitest run; cd ..
+```
+
+(`-p no:cacheprovider --basetemp` evita errores de permisos de OneDrive.)
+
+### Desplegar en Cloud Run (bvl-web)
+
+```powershell
+# 1. Base: copia de Gold oficial + modelo (una vez, o cuando cambie Gold)
+.\.venv\Scripts\python.exe -m backend.exportar_gold
+.\.venv\Scripts\python.exe -m backend.ml_local --carpeta outputs/tmp/ml_gold_v02 --gold-dir outputs/tmp/gold_bigquery/v02-gold-t21-20261129
+.\.venv\Scripts\python.exe -m backend.pipeline_web empaquetar ops/pipeline_web/base
+# 2. Imagen
+$IMG = "southamerica-west1-docker.pkg.dev/bvl-analytics-2026/bvl-app-images/bvl-pipeline:<tag>"
+docker build -f Dockerfile.pipeline -t $IMG .
+docker push $IMG                                   # anota el digest sha256 que imprime
+# 3. Servicio (mismo link; conserva los lotes guardados)
+.\.venv\Scripts\python.exe ops\pipeline_web\desplegar.py "<imagen>@sha256:<digest>" --servicio bvl-web --aplicar --publico --bucket bvl-analytics-2026-pipeline-web --epoca 1
+```
+
+- `--epoca <otro valor>` archiva en el bucket los lotes cargados y arranca con la base limpia (útil antes de una exposición).
+- La clave de Gemini se toma de `.env.local` y no se imprime. El bucket se crea una vez con `ops/pipeline_web/crear_bucket.py`.
+- Evidencia de despliegue e IAM: `docs/evidencias/web_unificada/`. Revisión anterior para volver atrás: `bvl-web-00014-nh6`.
+
+## Documentación técnica
+
+Lo que sigue documenta el pipeline ML, los modos del backend y la historia de integración del equipo.
 
 ## Riesgo BVL en Matt-core
 
@@ -48,7 +173,24 @@ predice ni escribe en Silver/Gold.
 powershell -ExecutionPolicy Bypass -File .\demo.ps1          # http://localhost:8081
 ```
 
-Recorrido automático completo en local (datos sintéticos, puerto 8090, aparte de la web real):
+**Carga → pipeline automático → web, sobre Gold real** (puerto 8095, sin escribir en GCP):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\pipeline_web.ps1            # -Limpiar vuelve al Gold original
+```
+
+En *Cargar datos*: **Descargar archivo de ejemplo** (JSON SMV con los valores activos de las últimas sesiones para la
+sesión siguiente a la última de Gold) o tu propio JSON → **Validar** → **Enviar y ejecutar el pipeline**.
+El lote recorre solo landing → Bronze → Silver → Quality → Gold (snapshot nuevo) → ML (Random Forest
+de Spark MLlib, mismo corte de entrenamiento) → publicación; *Seguimiento* muestra cada etapa en vivo
+(≈1–2 min) y al terminar Mercado (antes vs. después), Analítica, Riesgo del día y Predicciones ya
+incluyen el lote. Base: copia de `gold_analytics` de `backend.exportar_gold` + modelo de `backend.ml_local`
+(`backend/pipeline_web.py`, `BVL_WEB_PIPELINE=1`). Todo queda en `outputs\tmp\pipeline_web`.
+
+**Publicado en internet** en el mismo link de `bvl-web` (ver [Desplegar](#desplegar-en-cloud-run-bvl-web)): una
+instancia, un lote a la vez y lotes guardados en GCS.
+
+Recorrido automático con datos sintéticos (puerto 8090):
 `powershell -ExecutionPolicy Bypass -File .\demo_e2e.ps1` y subir `outputs\tmp\demo_e2e\cotizaciones_demo.json`.
 
 `demo.ps1` compila la web si cambió, genera la primera vez las predicciones ML locales sobre Gold real
@@ -66,6 +208,7 @@ $env:BVL_LECTURAS="bigquery"; $env:BVL_ML_LOCAL="outputs/tmp/ml_gold_real"; pyth
 | Riesgo del día · Por valor · Predicciones | Predicciones Spark MLlib, alertas y su seguimiento, desempeño frente al baseline, cómo funciona el modelo (importancias, métricas por clase) | `GET /api/{estado,resumen,serie,alertas,desempeno,corridas}` |
 | Empresas | Informes financieros por empresa | `GET /api/empresas` |
 | Cargar datos · Seguimiento | Prevalidación oficial F8, depósito en el landing, ciclo Validado → Recibido → Procesado → Publicado con los recibos oficiales; refresco automático al publicar | `POST /api/ingesta/*`, `GET /api/ingesta/estado/{id}` |
+| Asistente | Chat de interpretación con herramientas de solo lectura sobre las mismas lecturas | `POST /api/asistente`, `GET /api/asistente/estado` |
 
 Modos (`backend/config.py`): `BVL_ENV=local` = muestra sintética + orquestador local; `BVL_LECTURAS=bigquery` con
 `BVL_ENV=local` = solo lectura de BigQuery (carga deshabilitada); `BVL_ENV=gcp` = landing GCS + seguimiento por

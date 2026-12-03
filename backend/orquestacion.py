@@ -72,6 +72,15 @@ class WorkflowsLocal:
             raise KeyError(nombre)
         return json.loads(fila["argumento"])
 
+    def en_curso(self, minutos: int = 30) -> str | None:
+        """run_id de una ejecución en cola o activa (reciente); None si el orquestador está libre."""
+        from datetime import timedelta
+        limite = (datetime.now(timezone.utc) - timedelta(minutes=minutos)).isoformat()
+        with self._con() as con:
+            fila = con.execute("SELECT run_id FROM ejecuciones WHERE estado IN ('QUEUED','ACTIVE') AND actualizado > ? "
+                               "ORDER BY creado DESC LIMIT 1", (limite,)).fetchone()
+        return fila["run_id"] if fila else None
+
     def estado(self, nombre: str) -> dict:
         with self._con() as con:
             fila = con.execute("SELECT * FROM ejecuciones WHERE nombre=?", (nombre,)).fetchone()

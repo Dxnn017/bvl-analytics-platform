@@ -394,7 +394,7 @@ def analizar_desempeno(ev: pd.DataFrame, entreno: dict | None = None, c: dict = 
                                f"{_p(m['precision_alto'])}: {_d(lift, 1)} veces más.",
                          impacto="Cuanto mayor es este factor (lift), más tiempo ahorra priorizar los valores en alerta frente a revisarlos todos."))
     deg = None
-    if entreno and entreno.get("f1") is not None and m["f1_alto"] is not None:
+    if entreno and pd.notna(entreno.get("f1")) and m["f1_alto"] is not None and pd.notna(m["f1_alto"]):   # NA de SQLite ≠ None
         deg = entreno["f1"] - m["f1_alto"]
         if deg > c["caida_f1"]:
             hall.append(dict(tipo="bad", titulo="Posible degradación",

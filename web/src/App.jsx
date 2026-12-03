@@ -14,6 +14,7 @@ import Valor from "./views/Valor";
 import Alertas from "./views/Alertas";
 import Desempeno from "./views/Desempeno";
 import Modelo from "./views/Modelo";
+import Asistente from "./components/Asistente";
 
 const VISTAS = [
   { id: "mercado", nombre: "Mercado", icono: BarChart3 },
@@ -207,7 +208,8 @@ export default function App() {
   const listo = ml && version && horizonte;
   const props = { base, rev, ir, nav, setNav, etiqueta: estado?.etiqueta };
   const bigquery = salud?.lecturas ? salud.lecturas === "bigquery" : estado?.backend === "bigquery";
-  const sintetico = salud?.lecturas ? salud.lecturas !== "bigquery" : !!estado?.sintetico;
+  const pipeline = !!salud?.web_pipeline;
+  const sintetico = pipeline ? !salud.gold_real : salud?.lecturas ? salud.lecturas !== "bigquery" : !!estado?.sintetico;
 
   return (
     <MotionConfig reducedMotion="user"><TemaContext.Provider value={TEMAS[tema]}>
@@ -215,6 +217,7 @@ export default function App() {
         <motion.header className="topbar" initial={{ opacity: 0, y: -12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5 }}>
           <div className="brand"><Logo /><div>BVL<b>/</b>RIESGO<small>Bolsa de Valores de Lima</small></div></div>
           <div className="spacer" />
+          {pipeline && <span className="chip live" data-testid="chip-pipeline" title={estado?.detalle ?? "Gold y ML publicados por el pipeline local"}><span className="dot" />PIPELINE AUTOMÁTICO{salud.gold_real ? " · GOLD REAL" : ""}</span>}
           {sintetico
             ? <span className="chip synth" data-testid="chip-sintetico" title="Nemónicos SIM*: no son cotizaciones reales"><span className="dot" />DATOS SINTÉTICOS</span>
             : bigquery && <span className="chip live" data-testid="chip-bigquery" title={salud?.dataset_gold}><span className="dot" />BIGQUERY</span>}
@@ -241,7 +244,9 @@ export default function App() {
               <Select label="Horizonte" value={horizonte} onChange={setHorizonte} options={horizontes} format={(h) => `${h} días`} style={{ minWidth: 110 }} testid="horizonte" />
             </>
           )}
-          {estado?.backend === "sample" && estado.snapshots ? (
+          {estado?.backend === "pipeline_local" ? (
+            <div className="note">Pipeline local de punta a punta: cada archivo cargado pasa por landing → Bronze → Silver → Quality → Gold → ML y queda publicado aquí.<br />{estado.detalle}</div>
+          ) : estado?.backend === "sample" && estado.snapshots ? (
             <>
               <div className="note">DATA_BACKEND=<b>sample</b> · SQLite del pipeline + snapshot Gold CSV. Sin credenciales.</div>
               <Select label="Snapshot Gold local" value={snapshot ?? estado.snapshot} onChange={(s) => { setSnapshot(s); setNav({}); }}
@@ -309,6 +314,7 @@ export default function App() {
         )}
 
         </div></div>
+        <Asistente vista={vista} nav={nav} />
         <footer className="pie">
           <span>El score es un indicador del modelo, no una probabilidad de pérdida ni una recomendación de inversión.</span>
           {estado?.ultima_publicacion_ml && <span>Última corrida ML: {String(estado.ultima_publicacion_ml).slice(0,19).replace("T"," ")} UTC</span>}

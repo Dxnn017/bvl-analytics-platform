@@ -7,6 +7,7 @@ Sirve la web React compilada (web/dist) y estos endpoints:
     GET  /api/{estado,resumen,serie,alertas,desempeno,empresas,...}   lecturas de la web React
     POST /api/ingesta/validar                  validación previa, no deposita nada
     POST /api/ingesta/cotizaciones-json        valida, deposita en landing, dispara el workflow
+    GET  /api/ingesta/ejemplo                  JSON de prueba para la sesión siguiente (modo local)
     GET  /api/ingesta/estado/{run_id}          EN_PROCESO | RECHAZADO | PROCESADO | PUBLICADO
     GET  /api/indicadores/mercado              Gold mercado + SAB, antes vs. después de una ingesta
     GET  /api/analitica/{mercado|sab|empresas} analítica descriptiva Gold por periodo
@@ -53,7 +54,7 @@ def crear_app(servicio: S.ServicioBackend | None = None, vistas: W.Servicio | No
 
     errores = ((S.ErrorParametro, 400, "parametro"), (S.NoEncontrado, 404, "no_encontrado"),
                (ErrorConfiguracion, 503, "configuracion"), (L.MuestraNoGenerada, 503, "muestra"),
-               (L.ErrorFuente, 503, "fuente"), (S.ErrorOrquestacion, 502, "workflow"))
+               (L.ErrorFuente, 503, "fuente"), (S.ErrorOrquestacion, 502, "workflow"), (S.ErrorOcupado, 409, "ocupado"))
     for tipo, codigo, etiqueta in errores:
         def manejador(request: Request, exc, codigo=codigo, etiqueta=etiqueta):
             return _json(dict(error=str(exc), tipo=etiqueta), codigo)
@@ -78,7 +79,10 @@ def crear_app(servicio: S.ServicioBackend | None = None, vistas: W.Servicio | No
         """Lecturas de la web React (riesgo, series, alertas, empresas) sobre la misma fuente del backend."""
         if lectura["servicio"] is None:
             cfg = srv().cfg
-            if cfg.ml_local:            # predicciones locales sobre Gold real hasta la publicación oficial
+            if cfg.web_pipeline and not cfg.lee_bigquery:   # pipeline local de punta a punta (Gold + ML propios)
+                from backend.pipeline_web import ServicioPipelineLocal
+                lectura["servicio"] = ServicioPipelineLocal(cfg)
+            elif cfg.ml_local:            # predicciones locales sobre Gold real hasta la publicación oficial
                 from backend.ml_local import ServicioMLLocal
                 lectura["servicio"] = ServicioMLLocal(cfg.ml_local)
             else:
@@ -124,6 +128,23 @@ def crear_app(servicio: S.ServicioBackend | None = None, vistas: W.Servicio | No
             return _json(r, 422)
         return _json(r, 200 if r.get("repetido") else 202)
 
+    @app.get("/api/ingesta/ejemplo")
+    def ejemplo_ingesta():
+        """JSON SMV de prueba para la sesión siguiente a la última de Gold (solo modo local con ingesta)."""
+        cfg = srv().cfg
+        cfg.validar_ingesta()
+        if cfg.es_gcp:
+            raise S.ErrorParametro("El archivo de ejemplo solo existe en el modo local.")
+        from backend.pipeline_web import ejemplo
+        try:
+            datos, info = ejemplo(cfg)
+        except ValueError as exc:
+            raise S.ErrorParametro(str(exc)) from exc
+        from fastapi.responses import Response
+        return Response(datos, media_type="application/json", headers={
+            "Content-Disposition": 'attachment; filename="%s"' % info["nombre"], "Cache-Control": "no-store",
+            "X-Fecha-Sesion": info["fecha"], "Access-Control-Expose-Headers": "X-Fecha-Sesion, Content-Disposition"})
+
     @app.get("/api/ingesta/estado/{run_id}")
     def estado_ingesta(run_id: str):
         return _json(srv().estado(run_id))
@@ -152,6 +173,37 @@ def crear_app(servicio: S.ServicioBackend | None = None, vistas: W.Servicio | No
     @app.get("/api/ml/metricas")
     def metricas(run_id: str | None = None, modelo_version: str | None = None):
         return _json(srv().metricas(run_id, modelo_version))
+
+    # ------------------------------------------------------------ asistente de interpretación (Gemini)
+    from backend.asistente import Asistente, ErrorAsistente
+    asistente = {"a": None}
+
+    def asis() -> Asistente:
+        if asistente["a"] is None:
+            asistente["a"] = Asistente(srv, vistas_srv, W.responder)
+        return asistente["a"]
+    app.state.asistente = asis
+
+    @app.get("/api/asistente/estado")
+    def asistente_estado():
+        from backend.asistente import modelos
+        return _json(dict(disponible=asis().disponible, modelo=modelos()[0]))
+
+    @app.post("/api/asistente")
+    async def asistente_preguntar(request: Request):
+        try:
+            cuerpo = await request.json()
+        except ValueError:
+            return _json(dict(error="Cuerpo JSON inválido.", tipo="parametro"), 400)
+        ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "?")).split(",")[0].strip()
+        try:
+            from starlette.concurrency import run_in_threadpool
+            r = await run_in_threadpool(asis().responder_pregunta, str(cuerpo.get("pregunta", "")),
+                                        str(cuerpo.get("vista", "")), cuerpo.get("historial") or [],
+                                        cuerpo.get("nav") or {}, ip)
+        except ErrorAsistente as exc:
+            return _json(dict(error=str(exc), tipo="asistente"), exc.codigo)
+        return _json(r)
 
     # ------------------------------------------------------------ web React compilada (web/dist)
     if (DIST / "assets").is_dir():

@@ -59,6 +59,7 @@ class Config:
     limite_bytes: int = 25 * 1024 * 1024   # mismo tope que la prevalidación oficial F8
     ml_local: str | None = None          # carpeta de backend.ml_local (predicciones locales no publicadas)
     ingesta_apagada: bool = False        # BVL_INGESTA_DESHABILITADA=1: carga manual apagada por gobierno (Quality)
+    web_pipeline: bool = False           # BVL_WEB_PIPELINE=1: la web lee el Gold y el ML que publica el pipeline local
     # Contratos F8 (rama pipeline-daniela) y Gold incremental (rama analytics-piero)
     control_bucket: str = "bvl26-control-7f3a9c"
     run_index_template: str | None = None    # gs://.../preflight_id={preflight_id}.json → {"run_id", "attempt_id"}
@@ -112,7 +113,10 @@ class Config:
                              else str(self.raiz_local / "landing" / self.bronze_landing_prefix)),
                     workflow=self.workflow_nombre if self.es_gcp else "orquestador_local",
                     enable_final_gold_write=self.enable_final_gold_write,
-                    bq_max_bytes_billed=self.bq_max_bytes_billed, ml_local=bool(self.ml_local))
+                    bq_max_bytes_billed=self.bq_max_bytes_billed, ml_local=bool(self.ml_local),
+                    web_pipeline=self.web_pipeline and not self.es_gcp,
+                    gold_real=(Path(self.gold_base_dir) / "origen.json").is_file() if not self.lee_bigquery else True,
+                    limite_mib=self.limite_bytes // (1024 * 1024))
 
 
 def cargar(entorno: dict | None = None) -> Config:
@@ -151,6 +155,7 @@ def cargar(entorno: dict | None = None) -> Config:
         workflow_local_autorun=_bool(e.get("LOCAL_WORKFLOW_AUTORUN"), True),
         ml_local=(e.get("BVL_ML_LOCAL") or "").strip() or None,
         ingesta_apagada=_bool(e.get("BVL_INGESTA_DESHABILITADA"), False),
+        web_pipeline=_bool(e.get("BVL_WEB_PIPELINE"), False),
         control_bucket=e.get("CONTROL_BUCKET") or "bvl26-control-7f3a9c",
         # Por defecto, el índice que escribe el promotor candidato (scripts/orquestacion/promotor_landing_bronze.py).
         run_index_template=(e.get("RUN_INDEX_URI_TEMPLATE") or "").strip()

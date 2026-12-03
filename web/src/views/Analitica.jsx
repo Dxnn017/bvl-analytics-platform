@@ -91,7 +91,7 @@ function Mercado({ d }) {
       <Kpi i={0} label="Valores negociados" color={T.cat[0]} pie={`mediana de ${fnum(r.valores_por_dia_mediana, 0)} valores por día`} testid="an-valores">{fnum(r.valores, 0)}</Kpi>
       <Kpi i={1} label="Días de negociación" color={T.cat[2]} pie={`${ffecha(r.desde)} → ${ffecha(r.hasta)}`}>{fnum(r.dias_negociacion, 0)}</Kpi>
       <Kpi i={2} label="Cotizaciones con retorno" color={T.cat[6]} pie={`${fnum(r.observaciones, 0)} filas Gold`}>{fnum(r.observaciones_retorno, 0)}</Kpi>
-      <Kpi i={3} label={`Días con |mov.| ≥ ${fnum(r.umbrales.alto, 1)} %`} color={CLASE.ALTO.color}
+      <Kpi i={3} label={`Cotizaciones con |retorno| ≥ ${fnum(r.umbrales.alto, 1)} %`} color={CLASE.ALTO.color}
         ayuda="Movimientos altos ÷ cotizaciones con retorno. Es el umbral de la clase ALTO del modelo." pie={`${fnum(r.movimientos_altos, 0)} de ${fnum(r.observaciones_retorno, 0)}`}>{fpct(r.tasa_movimientos_altos)}</Kpi>
     </div>
     <div className="grid g2">
@@ -189,7 +189,7 @@ function Riesgo({ d }) {
       <Kpi i={0} label="Retorno diario típico" color={T.cat[0]} ayuda="Mediana de todos los retornos diarios del periodo." pie={`la mitad de los días entre ${fsigno(p.p25)} % y ${fsigno(p.p75)} %`}>{fsigno(p.p50)} %</Kpi>
       <Kpi i={1} label="Peor 5 % de los días" color={T.neg} ayuda="Percentil 5: solo el 5 % de los retornos diarios fue menor." pie="percentil 5">{fsigno(p.p5)} %</Kpi>
       <Kpi i={2} label="Mejor 5 % de los días" color={T.pos} ayuda="Percentil 95: solo el 5 % de los retornos diarios fue mayor." pie="percentil 95">{fsigno(p.p95)} %</Kpi>
-      <Kpi i={3} label="Días con movimiento ALTO" color={CLASE.ALTO.color} pie={`|retorno| ≥ ${fnum(d.resumen.umbrales.alto, 1)} %`}>{fpct(d.resumen.tasa_movimientos_altos)}</Kpi>
+      <Kpi i={3} label="Cotizaciones con movimiento alto" color={CLASE.ALTO.color} pie={`|retorno| ≥ ${fnum(d.resumen.umbrales.alto, 1)} %`}>{fpct(d.resumen.tasa_movimientos_altos)}</Kpi>
     </div>
     <Tarjeta titulo="¿Cuánto se mueve un valor en un día?" sub={`distribución de ${fnum(dist.observaciones, 0)} retornos diarios · intervalos de ${fnum(dist.paso, 1)} %`} alto={300}
       lee={<>casi todos los días el precio cambia poco: <b>{fpct(porClase.BAJO / totClase)}</b> de las cotizaciones se movió menos de 1 % (azul) y solo <b>{fpct(porClase.ALTO / totClase)}</b> superó 2,5 % (rojo). Esos días rojos son los que el modelo intenta anticipar.</>}>
@@ -539,7 +539,7 @@ export default function Analitica({ rev }) {
 
   return <div className="stack">
     <Intro icono={IconoLinea} pregunta="Analítica de la Bolsa de Valores de Lima"
-      respuesta="Qué tan activo y riesgoso fue el mercado, quién intermedia y cómo están las empresas emisoras, con los datos Gold en BigQuery."
+      respuesta="Qué tan activo y riesgoso fue el mercado, quién intermedia y cómo están las empresas emisoras, según las cotizaciones y los informes del periodo elegido."
       como={["Elige un año o todo el historial. Pasa el mouse sobre los gráficos para ver el detalle.",
         "Las tasas salen de conteos y los montos se suman solo dentro de una misma moneda.",
         "Las clases BAJO, MEDIO y ALTO usan los mismos umbrales que el modelo de riesgo (1 % y 2,5 %)."]} />
@@ -549,14 +549,20 @@ export default function Analitica({ rev }) {
       </nav>
       <div className="spacer" />
       <Select label={seccion === "empresas" ? "Informes hasta" : "Periodo"} value={elegido} onChange={setPeriodo} options={[...anios, "todo"]} testid="anio"
-        format={(a) => (a === "todo" ? (seccion === "empresas" ? "Último disponible" : `Todo (${anios.at(-1) ?? ""}–${anios[0] ?? ""})`) : a)} style={{ minWidth: 170 }} />
+        format={(a) => (a === "todo" ? (seccion === "empresas" ? "Último disponible" : anios.length ? `Todo (${anios.at(-1)}–${anios[0]})` : "Todo el historial") : a)} style={{ minWidth: 170 }} />
       {cargando && <span className="chip">CALCULANDO…</span>}
     </div>
-    <p className="seccion-guia" data-testid="guia-seccion">{SECCIONES.find((s) => s.id === seccion)?.guia}</p>
-    {(error || rango.error) && <Aviso error={error || rango.error} />}
+    <div className="contexto-analitica"><p className="seccion-guia" data-testid="guia-seccion">{SECCIONES.find((s) => s.id === seccion)?.guia}</p>
+      {data && !cargando && <small>{data.fuente === "bigquery" ? "BigQuery · Gold" : "Gold local"}
+        {data.resumen?.desde && <> · {ffecha(data.resumen.desde)} – {ffecha(data.resumen.hasta)}</>}
+        {data.resumen?.fecha_max && <> · Último informe al {ffecha(data.resumen.fecha_max)}</>}
+      </small>}
+    </div>
+    {error && <Aviso error={error} />}
+    {rango.error && <Aviso tipo="warn" titulo="Selector de año sin datos">Consulta disponible para todo el historial.</Aviso>}
     {!data && !error && <><div className="grid g-kpi">{[0, 1, 2, 3].map((i) => <Skeleton key={i} h={100} />)}</div><Skeleton h={320} /></>}
     {data && !data.disponible && <Aviso tipo="info" titulo="Sin datos">{data.mensaje}</Aviso>}
-    {data?.disponible && (
+    {!cargando && data?.disponible && (
       <motion.div key={`${seccion}-${elegido}`} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}>
         {seccion === "mercado" && data.tema === "mercado" && <Mercado d={data} />}
         {seccion === "riesgo" && data.tema === "mercado" && <Riesgo d={data} />}
@@ -564,6 +570,6 @@ export default function Analitica({ rev }) {
         {seccion === "empresas" && data.tema === "empresas" && <Empresas d={data} />}
       </motion.div>
     )}
-    <p className="dim" style={{ fontSize: 12 }}>Fuente: {data?.fuente === "bigquery" ? "BigQuery gold_analytics" : "Gold local"}.</p>
+
   </div>;
 }

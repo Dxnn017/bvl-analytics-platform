@@ -1,0 +1,40 @@
+{
+  "kind": "storage#policy",
+  "resourceId": "projects/_/buckets/bvl-analytics-2026-pipeline-web",
+  "version": 1,
+  "etag": "CAI=",
+  "bindings": [
+    {
+      "role": "roles/storage.legacyBucketOwner",
+      "members": [
+        "projectEditor:bvl-analytics-2026",
+        "projectOwner:bvl-analytics-2026"
+      ]
+    },
+    {
+      "role": "roles/storage.legacyBucketReader",
+      "members": [
+        "projectViewer:bvl-analytics-2026"
+      ]
+    },
+    {
+      "role": "roles/storage.legacyObjectOwner",
+      "members": [
+        "projectEditor:bvl-analytics-2026",
+        "projectOwner:bvl-analytics-2026"
+      ]
+    },
+    {
+      "role": "roles/storage.legacyObjectReader",
+      "members": [
+        "projectViewer:bvl-analytics-2026"
+      ]
+    },
+    {
+      "role": "roles/storage.objectAdmin",
+      "members": [
+        "serviceAccount:sa-bvl-app@bvl-analytics-2026.iam.gserviceaccount.com"
+      ]
+    }
+  ]
+}
