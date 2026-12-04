@@ -1,0 +1,35 @@
+tests/test_cierre_bloque4.py::test_regenera_identico PASSED
+tests/test_cierre_bloque4.py::test_compila PASSED
+tests/test_cierre_bloque4.py::test_sin_gcloud_run_iam_con_condition PASSED
+tests/test_cierre_bloque4.py::test_no_ejecuta_bigquery_y_fija_recibos PASSED
+tests/test_cierre_bloque4.py::test_confirmaciones_ml_en_orden PASSED
+tests/test_cierre_bloque4.py::test_renovacion_y_retiro_recovery02_antes_de_revoke PASSED
+tests/test_cierre_bloque4.py::test_adapter_v2_solo_en_etapas_nuevas PASSED
+tests/test_cierre_bloque4.py::test_run_iam_agrega_y_retira_conservando_otros PASSED
+tests/test_cierre_bloque4.py::test_run_iam_idempotente PASSED
+tests/test_cierre_bloque4.py::test_run_iam_rechaza
+tests/test_cierre_bloque4.py::test_run_iam_rechaza
+tests/test_cierre_bloque4.py::test_run_iam_rechaza
+tests/test_cierre_bloque4.py::test_run_iam_rechaza
+tests/test_cierre_bloque4.py::test_run_iam_rechaza
+tests/test_cierre_bloque4.py::test_run_iam_detecta_politica_no_aplicada PASSED
+tests/test_cierre_bloque4.py::test_retirar_recovery02 PASSED
+tests/test_cierre_bloque4.py::test_job_bigquery_original_con_una_ejecucion_fallida PASSED
+tests/test_cierre_bloque4.py::test_arranque_con_inventario_real_del_checkpoint PASSED
+tests/test_cierre_bloque4.py::test_arranque_rechaza_evidencia_desconocida PASSED
+tests/test_cierre_bloque4.py::test_arranque_exige_los_tres_archivos_del_workflow PASSED
+tests/test_cierre_bloque4.py::test_workflow_historico_real_valido PASSED
+tests/test_cierre_bloque4.py::test_workflow_historico_rechaza_alteraciones
+tests/test_cierre_bloque4.py::test_workflow_historico_rechaza_alteraciones
+tests/test_cierre_bloque4.py::test_workflow_historico_rechaza_alteraciones
+tests/test_cierre_bloque4.py::test_workflow_historico_rechaza_alteraciones
+tests/test_cierre_bloque4.py::test_workflow_historico_rechaza_otra_ejecucion PASSED
+tests/test_cierre_bloque4.py::test_alcance_sin_lecturas_antes_de_asignar_ni_nombres_indefinidos PASSED
+tests/test_cierre_bloque4.py::test_analizador_detecta_el_error_de_9a993ce PASSED
+tests/test_cierre_bloque4.py::test_main_no_asigna_adapter PASSED
+tests/test_cierre_bloque4.py::test_modulo_carga_y_construye_ambos_bootstraps PASSED
+tests/test_cierre_bloque4.py::test_simulacion_bloquea_toda_escritura PASSED
+tests/test_cierre_bloque4.py::test_quality_firmada_usa_suplemento_y_bootstrap_002 PASSED
+tests/test_cierre_bloque4.py::test_comparaciones_historicas_con_diagnostico_sin_relajar PASSED
+tests/test_cierre_bloque4.py::test_diagnostico_rutas_json PASSED
+============================= 34 passed in 1.33s ==============================

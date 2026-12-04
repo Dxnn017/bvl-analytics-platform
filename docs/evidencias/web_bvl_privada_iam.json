@@ -1,0 +1,42 @@
+{
+  "antes": {
+    "version": 1,
+    "etag": "BwZhdkJuQO0=",
+    "bindings": [
+      {
+        "role": "roles/run.invoker",
+        "members": [
+          "allUsers"
+        ]
+      }
+    ]
+  },
+  "despues": {
+    "version": 1,
+    "etag": "BwZhdo3QeRE="
+  },
+  "invokerIamDisabled": false,
+  "serviceAccount": "sa-bvl-app@bvl-analytics-2026.iam.gserviceaccount.com",
+  "prueba_acceso": {
+    "anonimo /": 403,
+    "anonimo /api/salud": 403,
+    "autenticado matthew /api/salud": 200
+  },
+  "principales_proyecto_con_invocacion": [
+    [
+      "roles/owner",
+      [
+        "user:lizalessandrarc@gmail.com"
+      ],
+      null
+    ],
+    [
+      "roles/run.admin",
+      [
+        "user:matthewtandaypan007@gmail.com"
+      ],
+      "MattF8DelegacionTemporal"
+    ]
+  ],
+  "verificado_utc": "2026-11-30T04:10:25Z"
+}

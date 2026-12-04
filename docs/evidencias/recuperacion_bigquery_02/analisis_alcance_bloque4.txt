@@ -1,0 +1,4 @@
+== corregida vs original:
+HALLAZGOS_NUEVOS 0
+== corregida (absoluto):
+HALLAZGOS_NUEVOS 0

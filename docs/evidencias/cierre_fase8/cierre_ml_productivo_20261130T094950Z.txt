@@ -1,0 +1,59 @@
+CHECKPOINT_VERIFICADO | persistir COMPLETA | liberar COMPLETA | ML PENDIENTE
+PREFLIGHT_ML_OK | Gold cerrado y reutilizado (persistir y liberar COMPLETAS) | imagen ML southamerica-west1-docker.pkg.dev/bvl-analytics-2026/bvl-dataproc-f8/gold-ml-runtime@sha256:470abdd576ccb0807a237bd487242d79ab496d17bbec9d54242b41755c62a106 | sesion B5 20261130T090435Z
+Updated IAM policy for serviceAccount [sa-bvl-ml@bvl-analytics-2026.iam.gserviceaccount.com].
+PERMISOS_SESION_FALLIDA_RETIRADOS 10 de 20
+Updated IAM policy for project [bvl-analytics-2026].
+Updated IAM policy for project [bvl-analytics-2026].
+Updated IAM policy for project [bvl-analytics-2026].
+Updated IAM policy for serviceAccount [sa-bvl-ml@bvl-analytics-2026.iam.gserviceaccount.com].
+Updated IAM policy for project [bvl-analytics-2026].
+Updated IAM policy for project [bvl-analytics-2026].
+Updated IAM policy for project [bvl-analytics-2026].
+Waiting for operation [operation-1796032403800-6617b616f017d-7ab3a0fb-8ae2bbf2] to complete...
+......done.
+Se FIRMARA con KMS Quality la autorizacion ML de PROCESAMIENTO (etapa ml, sin escritura final).
+Escribe FIRMAR_ML_PROCESAR: WARNING: This command is using service account impersonation. All API calls will be executed as [sa-bvl-quality@bvl-analytics-2026.iam.gserviceaccount.com].
+Se EJECUTARA el batch ML de PROCESAMIENTO en Dataproc Serverless (consume credito).
+Escribe EJECUTAR_ML_PROCESAR: DATAPROC ML procesar PENDING
+DATAPROC ML procesar PENDING
+DATAPROC ML procesar PENDING
+DATAPROC ML procesar RUNNING
+DATAPROC ML procesar RUNNING
+DATAPROC ML procesar RUNNING
+DATAPROC ML procesar RUNNING
+DATAPROC ML procesar RUNNING
+DATAPROC ML procesar RUNNING
+DATAPROC ML procesar RUNNING
+DATAPROC ML procesar RUNNING
+DATAPROC ML procesar RUNNING
+DATAPROC ML procesar RUNNING
+DATAPROC ML procesar RUNNING
+DATAPROC ML procesar RUNNING
+DATAPROC ML procesar SUCCEEDED
+ML_PROCESADO_OK | predicciones: 23977 | modelo: gs://bvl26-gold-7f3a9c/ml/modelos/rf-bvl-gold-v3/bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z_attempt_ml-bvl-20261130T095248Z
+Se FIRMARA con KMS Quality la autorizacion ML de PUBLICACION del checkpoint ml-bvl-20261130T095248Z (escritura final).
+Escribe FIRMAR_ML_PUBLICAR: WARNING: This command is using service account impersonation. All API calls will be executed as [sa-bvl-quality@bvl-analytics-2026.iam.gserviceaccount.com].
+Updated IAM policy for project [bvl-analytics-2026].
+Se EJECUTARA el batch ML de PUBLICACION (MERGE final en gold_analytics.ml_*).
+Escribe EJECUTAR_ML_PUBLICAR: DATAPROC ML publicar PENDING
+DATAPROC ML publicar PENDING
+DATAPROC ML publicar PENDING
+DATAPROC ML publicar RUNNING
+DATAPROC ML publicar RUNNING
+DATAPROC ML publicar SUCCEEDED
+ML_PUBLICADO_Y_RECONCILIADO_OK 23977
+PERMISO_RECOVERY02 gs://bvl26-control-7f3a9c roles/storage.objectCreator F8Close002BQAuditRecovery02
+PERMISO_RECOVERY02 gs://bvl26-control-7f3a9c roles/storage.objectViewer F8Close002BQControlReadRecovery02
+PERMISO_RECOVERY02 gs://bvl26-gold-7f3a9c roles/storage.objectViewer F8Close002BQDataReadRecovery02
+Se retiraran 3 permisos Recovery02 de sa-bvl-bigquery.
+Escribe RETIRAR_RECOVERY02: PERMISOS_RECOVERY02_RETIRADOS 3
+Updated IAM policy for project [bvl-analytics-2026].
+Updated IAM policy for project [bvl-analytics-2026].
+Updated IAM policy for project [bvl-analytics-2026].
+Updated IAM policy for project [bvl-analytics-2026].
+Updated IAM policy for serviceAccount [sa-bvl-ml@bvl-analytics-2026.iam.gserviceaccount.com].
+Updated IAM policy for project [bvl-analytics-2026].
+Updated IAM policy for project [bvl-analytics-2026].
+Updated IAM policy for project [bvl-analytics-2026].
+PERMISOS_TEMPORALES_RETIRADOS
+FASE_8_CERRADA_SUPERVISADA_OK /home/lizeth/bvl_continuidad_local/fase8_integracion/despliegue_releases_f74812e_ae4ff67/reanudacion_ml_bloque6/20261130T095118Z/CIERRE_FASE8.json

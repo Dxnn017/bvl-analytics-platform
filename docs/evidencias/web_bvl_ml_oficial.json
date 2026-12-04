@@ -1,0 +1,128 @@
+{
+  "url": "https://bvl-web-acyf37cj4a-tl.a.run.app",
+  "revision": "bvl-web-00008-xdp",
+  "imagen": "southamerica-west1-docker.pkg.dev/bvl-analytics-2026/bvl-app-images/bvl-web@sha256:35f5eed430d0bc4c7212a92bc616f602ff9d44183cdfc9a13eb23789140abd8f",
+  "cuenta": "sa-bvl-app@bvl-analytics-2026.iam.gserviceaccount.com",
+  "escalado": {
+    "maxInstanceCount": 2
+  },
+  "env": {
+    "BVL_ENV": "gcp",
+    "BVL_LECTURAS": "bigquery",
+    "ENABLE_FINAL_GOLD_WRITE": "false",
+    "BVL_PRECALENTAR": "0",
+    "BVL_INGESTA_DESHABILITADA": "1"
+  },
+  "iam": [
+    {
+      "role": "roles/run.invoker",
+      "members": [
+        "allUsers"
+      ]
+    }
+  ],
+  "vistas_anonimas": [
+    {
+      "vista": "Inicio",
+      "endpoint": "/",
+      "http": 200,
+      "segundos": 0.19
+    },
+    {
+      "vista": "Salud",
+      "endpoint": "/api/salud",
+      "http": 200,
+      "segundos": 0.19
+    },
+    {
+      "vista": "Estado ML",
+      "endpoint": "/api/estado",
+      "http": 200,
+      "segundos": 0.21
+    },
+    {
+      "vista": "Mercado",
+      "endpoint": "/api/indicadores/mercado",
+      "http": 200,
+      "segundos": 3.43
+    },
+    {
+      "vista": "Analitica",
+      "endpoint": "/api/analitica/mercado?desde=2025-01-01&hasta=2025-12-31",
+      "http": 200,
+      "segundos": 4.72
+    },
+    {
+      "vista": "Riesgo del dia",
+      "endpoint": "/api/resumen?version=rf-bvl-gold-v3&horizonte=5",
+      "http": 200,
+      "segundos": 2.12
+    },
+    {
+      "vista": "Alertas",
+      "endpoint": "/api/alertas?version=rf-bvl-gold-v3&horizonte=5",
+      "http": 200,
+      "segundos": 1.08
+    },
+    {
+      "vista": "Desempeno",
+      "endpoint": "/api/desempeno?version=rf-bvl-gold-v3&horizonte=5",
+      "http": 200,
+      "segundos": 7.74
+    },
+    {
+      "vista": "ML metricas",
+      "endpoint": "/api/ml/metricas",
+      "http": 200,
+      "segundos": 2.65
+    },
+    {
+      "vista": "ML predicciones",
+      "endpoint": "/api/ml/predicciones?nemonico=BVN",
+      "http": 200,
+      "segundos": 1.0
+    },
+    {
+      "vista": "Empresas",
+      "endpoint": "/api/empresas?version=rf-bvl-gold-v3&horizonte=5&fecha=2026-11-27",
+      "http": 200,
+      "segundos": 0.77
+    }
+  ],
+  "ml_oficial": {
+    "catalogo": [
+      {
+        "modelo_version": "rf-bvl-gold-v3",
+        "horizonte_dias": 5,
+        "corte_min": "2025-01-02",
+        "corte_max": "2026-11-27",
+        "filas": 23977
+      }
+    ],
+    "backend": "bigquery",
+    "ml_local": false,
+    "corrida": {
+      "run_id": "bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z",
+      "estado": "PUBLICADO",
+      "modelo_version": "rf-bvl-gold-v3",
+      "registros_insertados": 23977,
+      "fecha_corte_min": "2025-01-02",
+      "fecha_corte_max": "2026-11-27",
+      "f1_clase_minoritaria": 0.6271809717549488
+    }
+  },
+  "carga_manual": {
+    "salud.ingesta_habilitada": false,
+    "POST /api/ingesta/cotizaciones-json (deposito)": 503,
+    "respuesta": {
+      "error": "Carga manual deshabilitada por gobierno de datos (BVL_INGESTA_DESHABILITADA=1): la web es de solo lectura sobre Gold y ML oficiales.",
+      "tipo": "configuracion"
+    },
+    "nota": "/api/ingesta/validar solo valida en memoria y no deposita nada"
+  },
+  "textos_en_bundle": {
+    "aviso_gold_oficial": true,
+    "cobertura_hueco": true
+  },
+  "verificado_utc": "2026-11-30T10:17:15+00:00"
+}

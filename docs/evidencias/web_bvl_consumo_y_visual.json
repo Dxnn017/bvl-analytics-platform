@@ -1,0 +1,47 @@
+{
+  "revision": "bvl-web-00011-v9z",
+  "imagen": "southamerica-west1-docker.pkg.dev/bvl-analytics-2026/bvl-app-images/bvl-web@sha256:7ab9637f6968d98c4a6d98c36d7386a053a4ca0574e0097f8458435e7272b383",
+  "sin_cambios_de_gobierno": {
+    "cuenta": "sa-bvl-app (solo lectura Gold)",
+    "carga_manual": "deshabilitada (BVL_INGESTA_DESHABILITADA=1)",
+    "escalado": "0-2",
+    "ml": "solo gold_analytics.ml_* (23 977 predicciones)",
+    "acceso": "allUsers run.invoker"
+  },
+  "consumo_de_datos": {
+    "antes_primera_visita_s": {
+      "estado": 1.09,
+      "mercado": 3.33,
+      "analitica": 4.13,
+      "resumen": 1.13,
+      "alertas": 0.86,
+      "desempeno": 6.36,
+      "empresas": 1.78,
+      "ml_metricas": 3.01
+    },
+    "despues_primera_visita_s": {
+      "estado": 0.19,
+      "mercado": 0.43,
+      "analitica": 0.64,
+      "resumen": 0.19,
+      "alertas": 0.56,
+      "desempeno": 0.26,
+      "empresas": 0.62,
+      "ml_metricas": 0.19
+    },
+    "cambios": [
+      "precarga al arrancar el contenedor (startup de FastAPI; antes solo corria con python -m backend.api y nunca en Cloud Run)",
+      "precarga de vistas ML (fechas, resumen del ultimo corte, alertas, desempeno, corridas, metricas, empresas) en paralelo con Gold",
+      "cache configurable BVL_CACHE_TTL=21600 s (datos oficiales estaticos; Actualizar datos la vacia)",
+      "cache de /api/ml/metricas",
+      "startupCpuBoost en Cloud Run"
+    ],
+    "bigquery_ultimas_24h": "162 consultas, 346 MB facturados (capa gratuita 1 TB/mes)"
+  },
+  "visual": [
+    "Ventanas por defecto por cortes publicados (al menos 30-40) en Riesgo del dia, Por valor y Predicciones: antes mostraban un solo corte por el hueco Gold",
+    "Por valor: tramo sin sesiones en Gold sombreado y rotulado; ya no cuenta como dias sin cotizacion del valor",
+    "Analitica abre en el ultimo anio con historia suficiente (2025) en lugar de 2026 con 1 dia"
+  ],
+  "validacion": "8 pestanas recorridas con navegador sin errores de consola ni HTTP>=400"
+}

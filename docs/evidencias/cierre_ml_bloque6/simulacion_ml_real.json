@@ -1,0 +1,34 @@
+{
+  "script": "ops/cierre_ml_bloque6/reanudar_fase8_002_ml.py",
+  "script_sha256": "b1dcafc6e0ea75446dbad1b60d10381832632ca3ef7a770762dd6d54f1c72249",
+  "resultado": "GOLD_CERRADO_VERIFICADO_ML_REANUDABLE",
+  "estado": {
+    "persistir": "COMPLETA",
+    "liberar": "COMPLETA",
+    "ml": "SOLO_INTENTO_FALLIDO_SIN_RECLAMAR"
+  },
+  "resultado_oficial_gold": {
+    "ref": {
+      "generation": "1796029748938079",
+      "sha256": "0d5ad792b0ea7b4a160a6abde6331ed95e2c9b3922ea4b8ded01b404029b63ff",
+      "size_bytes": 1436,
+      "uri": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/resultado_run.json"
+    },
+    "status": "PUBLISHED",
+    "version": "v02-gold-t21-20261129",
+    "total_gold_rows": 110255
+  },
+  "recibo_liberacion": {
+    "uri": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/release/release_receipt.json",
+    "generation": "1796029830037620",
+    "sha256": "484844efed9c8bb9b2f966da4e88610cebf8b566ebaa4a23e7d493c84957e371",
+    "size_bytes": 1649
+  },
+  "ml_fallido": {
+    "attempt_id": "ml-bvl-20261130T091046Z",
+    "batch": "ml-iones-20261127-caaf78e014-20261129t070055z-20261130t091046z",
+    "causa": "ModuleNotFoundError: No module named 'numpy'"
+  },
+  "imagen_ml_nueva": "southamerica-west1-docker.pkg.dev/bvl-analytics-2026/bvl-dataproc-f8/gold-ml-runtime@sha256:470abdd576ccb0807a237bd487242d79ab496d17bbec9d54242b41755c62a106",
+  "imagen_previa": "southamerica-west1-docker.pkg.dev/bvl-analytics-2026/bvl-dataproc-f8/gold-ml-runtime@sha256:f72afefdc2842230b68d569ce31f3499d537993c8bc32035f7ce324e708ad1f2"
+}

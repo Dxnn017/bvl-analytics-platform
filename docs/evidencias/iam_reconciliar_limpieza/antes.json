@@ -1,0 +1,16 @@
+{
+  "version": 3,
+  "etag": "BwZhdW8Xo1Y=",
+  "bindings": [
+    {
+      "role": "roles/run.invoker",
+      "members": [
+        "serviceAccount:sa-bvl-orchestrator@bvl-analytics-2026.iam.gserviceaccount.com"
+      ],
+      "condition": {
+        "expression": "request.time < timestamp('2026-11-30T06:00:00Z')",
+        "title": "F8Close002reconciliarRun"
+      }
+    }
+  ]
+}

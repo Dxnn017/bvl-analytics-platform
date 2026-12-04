@@ -20,6 +20,13 @@ outputs/tmp/
 # Logs
 *.log
 
+# Streamlit: el tema se versiona, los secretos no
+.streamlit/secrets.toml
+
+# Web React: dependencias y build se regeneran con npm
+web/node_modules/
+web/dist/
+
 # IDE
 .vscode/
 .idea/
@@ -27,5 +34,23 @@ outputs/tmp/
 # Sistema operativo
 .DS_Store
 Thumbs.db
+
+# Estado local de ML
+outputs/*.sqlite
+.pytest_cache/
+spark-warehouse/
+artifacts/
+outputs/entrega_f8_ml/
+
+# Predicciones ML locales empaquetadas para la imagen web (se regeneran con ops/web/preparar_ml_web.py)
+ml_web/
+ops/pipeline_web/base/
+
+# Claves locales (no subir)
+.env.local
+# Descargas de la API de la BVL (se regeneran con scripts/ingestion/bvl_dataondemand.py)
+outputs/bvl_*/
+
+# Archivos locales de validación Silver/Gold
 bvl_silver_validad_gild_20261006*
 bvl_silver_validado_gold_20261006*

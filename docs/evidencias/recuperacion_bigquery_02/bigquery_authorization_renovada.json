@@ -1,0 +1,41 @@
+{
+  "active_lock": {
+    "generation": "1795989836106813",
+    "sha256": "8b81f07e241fa7a018abac2ce8d51f381cb9f2565cfcbab9dfcefa356e0578f3",
+    "size_bytes": 430,
+    "uri": "gs://bvl26-control-7f3a9c/locks/recurrent/gold/mercado_valor_diario/active.json"
+  },
+  "affected_products": [
+    "mercado_valor_diario"
+  ],
+  "attempt_id": "gold-t22-20261129T220000Z",
+  "authorization_id": "gold-t22-20261129T220000Z-bigquery-recovery-02",
+  "automatic_retries": 0,
+  "batch_id": "bvl-gold-t21-20261129-002",
+  "bigquery_authorized": true,
+  "claim_authorization_sha256": "2208335e9b83f2e735732514af98c120a6b05b21772cfed5b514b606f58110ea",
+  "delete_authorized": false,
+  "execution_scope_sha256": "f2b6d66f261b0b5882bee9f36a2b3578ad3039a8efb88429f6f3706a3b74b2af",
+  "executor_commit": "f74812e2f5ec626e6ada90990094d02645b7013a",
+  "expires_at_utc": "2026-11-30T22:00:00Z",
+  "gold_approval_sha256": "e521591a7f33336d71166081b8793c9c0934892e8cab7e301fbb2a4dcfc4a246",
+  "gold_quality_approved": true,
+  "jobs_configuration_sha256": "badc7202df2e03110c98d2b7a5e15974f63e2ef452ea066f80953d11cf2c3bb6",
+  "not_before_utc": "2026-11-30T14:00:00Z",
+  "operational_payload_sha256": "002f3ddf3184b95729e6c7ffe908e78ce08c3c15038903143de580553d8bc364",
+  "persistent_claim": {
+    "generation": "1795989836342072",
+    "sha256": "87820a03bfe540884e9ed94b21b7c78cdec30ff6da5958cbd2e3ed7be17f4e66",
+    "size_bytes": 653,
+    "uri": "gs://bvl26-control-7f3a9c/locks/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/claim.json"
+  },
+  "project": "bvl-analytics-2026",
+  "region": "southamerica-west1",
+  "reservation_authorization_sha256": "c40963e958b634bcbcb76fa77cdd938726a4319f4c9d22e0017680e353b18fef",
+  "run_id": "bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z",
+  "schema_version": "BVL-T21-BIGQUERY-AUTHORIZATION-v1",
+  "service_account": "sa-bvl-bigquery@bvl-analytics-2026.iam.gserviceaccount.com",
+  "sql_sha256": "e92ef2f55c23f85b4fa70e9b574da7bdb604d2e67c968f60c893e0af3b9f90c8",
+  "transfer_sha256": "a1a6960d4b1902d0b80d6feec14a387b14a3295bd89a520d87cfa16971b0bd4d",
+  "truncate_authorized": false
+}

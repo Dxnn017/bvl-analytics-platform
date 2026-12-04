@@ -1,0 +1,142 @@
+{
+  "experimento": "modelo_base_regresion_logistica_multinomial",
+  "generado_utc": "2026-11-30T03:31:19Z",
+  "datos": "outputs\\tmp\\gold_bigquery\\v01-gold-v3-20261128t175208z-067ad9ef",
+  "corte": "2024-12-31",
+  "horizonte_dias": 5,
+  "umbrales": {
+    "medio": 1.0,
+    "alto": 2.5
+  },
+  "clases": [
+    "BAJO",
+    "MEDIO",
+    "ALTO"
+  ],
+  "features": [
+    "retorno_diario_pct",
+    "rango_intradia_pct",
+    "dias_desde_cierre_anterior",
+    "frecuencia_cotizacion_20d",
+    "volatilidad_20d_pct",
+    "monto_negociado",
+    "tipo_cambio_venta",
+    "embig_peru"
+  ],
+  "features_excluidas": [
+    "hhi_mercado_fecha",
+    "roa_aproximado_pct",
+    "roe_aproximado_pct",
+    "endeudamiento_pct",
+    "margen_neto_pct",
+    "autonomia_financiera_pct"
+  ],
+  "filas_entrenamiento": 46533,
+  "filas_prueba": 18967,
+  "distribucion_entrenamiento": {
+    "BAJO": 16480,
+    "MEDIO": 13634,
+    "ALTO": 16419
+  },
+  "algoritmo": {
+    "nombre": "LogisticRegression",
+    "family": "multinomial",
+    "maxIter": 100,
+    "regParam": 0.0,
+    "escalado": "StandardScaler(withMean, withStd)",
+    "imputacion": "mediana",
+    "iteraciones": 17
+  },
+  "modelo_base_logistica": {
+    "matriz": [
+      [
+        6910,
+        567,
+        604
+      ],
+      [
+        2775,
+        1280,
+        996
+      ],
+      [
+        1565,
+        1510,
+        2760
+      ]
+    ],
+    "soporte_alto": 5835,
+    "precision_alto": 0.6330275229357798,
+    "recall_alto": 0.4730077120822622,
+    "f1_alto": 0.5414418832761158,
+    "exactitud": 0.5773185005535931,
+    "por_clase": {
+      "BAJO": {
+        "precision": 0.6142222222222222,
+        "recall": 0.8550921915604505,
+        "f1": 0.7149138689152138,
+        "soporte": 8081
+      },
+      "MEDIO": {
+        "precision": 0.3812928209711052,
+        "recall": 0.25341516531379926,
+        "f1": 0.30447193149381546,
+        "soporte": 5051
+      },
+      "ALTO": {
+        "precision": 0.6330275229357798,
+        "recall": 0.4730077120822622,
+        "f1": 0.5414418832761158,
+        "soporte": 5835
+      },
+      "f1_macro": 0.5202758945617151
+    }
+  },
+  "baseline_mayoritario": {
+    "matriz": [
+      [
+        8081,
+        0,
+        0
+      ],
+      [
+        5051,
+        0,
+        0
+      ],
+      [
+        5835,
+        0,
+        0
+      ]
+    ],
+    "soporte_alto": 5835,
+    "precision_alto": 0,
+    "recall_alto": 0.0,
+    "f1_alto": 0.0,
+    "exactitud": 0.42605578109347814,
+    "por_clase": {
+      "BAJO": {
+        "precision": 0.42605578109347814,
+        "recall": 1.0,
+        "f1": 0.5975303164744158,
+        "soporte": 8081
+      },
+      "MEDIO": {
+        "precision": 0,
+        "recall": 0.0,
+        "f1": 0,
+        "soporte": 5051
+      },
+      "ALTO": {
+        "precision": 0,
+        "recall": 0.0,
+        "f1": 0,
+        "soporte": 5835
+      },
+      "f1_macro": 0.1991767721581386
+    }
+  },
+  "duracion_segundos": 47.5,
+  "spark": "3.5.8"
+}

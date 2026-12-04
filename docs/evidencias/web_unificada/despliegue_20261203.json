@@ -1,0 +1,31 @@
+{
+  "fecha_utc": "2026-12-03",
+  "servicio": "bvl-web",
+  "url": "https://bvl-web-acyf37cj4a-tl.a.run.app",
+  "antes": {
+    "revision": "bvl-web-00014-nh6",
+    "imagen": "southamerica-west1-docker.pkg.dev/bvl-analytics-2026/bvl-app-images/bvl-web@sha256:6188702baac9c41166079c94a6ca776cc713cfc73cdb2e6585bf7881b7b8a605",
+    "modo": "lectura BigQuery, ingesta deshabilitada, 1 CPU/1Gi, max 2 instancias"
+  },
+  "despues": {
+    "revision": "bvl-web-00022-8zw",
+    "imagen": "southamerica-west1-docker.pkg.dev/bvl-analytics-2026/bvl-app-images/bvl-pipeline@sha256:02822ae3ea7482ffde6136c65f500ae681784e4a042d98fea4f82cb9f9901896",
+    "modo": "pipeline web (landing→Bronze→Silver→Quality→Gold→ML→web) sobre copia de Gold oficial v02-gold-t21-20261129 (hasta 2026-11-27), modelo rf-bvl-gold-v3 run local-20261203T023644Z; 2 CPU/4Gi, max 1 instancia",
+    "persistencia": "gs://bvl-analytics-2026-pipeline-web (creado por el usuario con ops/pipeline_web/crear_bucket.py; sa-bvl-app objectAdmin solo en el bucket; rol temporal retirado)",
+    "epoca": "1"
+  },
+  "verificacion": {
+    "epoca_prueba": "prueba-persistencia (archivada al volver a la época 1)",
+    "lote": "PUBLICADO en 47 s: Gold +107, ML +107",
+    "tras_reinicio": "lote conservado (gold_max 2026-11-30, seguimiento PUBLICADO)",
+    "final": "época 1 limpia: gold_max 2026-11-27, 56 predicciones en el último corte"
+  },
+  "tests": "backend 297 passed / 2 skipped; web vitest 15 passed",
+  "rollback": "python ops/web/desplegar_web.py <imagen 'antes'> --aplicar --publico --ml-oficial",
+  "revisiones_intermedias": [
+    "00015-hm4 (ejemplo 12 valores)",
+    "00016-2s7",
+    "00017-9dw",
+    "00018..00021 (pruebas de persistencia)"
+  ]
+}

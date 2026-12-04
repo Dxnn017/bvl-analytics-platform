@@ -1,0 +1,71 @@
+{
+  "antes": {
+    "version": 1,
+    "etag": "BwZhdo3QeRE="
+  },
+  "despues": {
+    "version": 1,
+    "etag": "BwZhdtDY0O0=",
+    "bindings": [
+      {
+        "role": "roles/run.invoker",
+        "members": [
+          "allUsers"
+        ]
+      }
+    ]
+  },
+  "scaling": {
+    "maxInstanceCount": 2
+  },
+  "serviceAccount": "sa-bvl-app@bvl-analytics-2026.iam.gserviceaccount.com",
+  "verificado_utc": "2026-11-30T04:26:53Z",
+  "acceso_anonimo": [
+    {
+      "vista": "Inicio (web)",
+      "endpoint": "/",
+      "http": 200,
+      "segundos": 0.18
+    },
+    {
+      "vista": "Mercado",
+      "endpoint": "/api/indicadores/mercado?dias=1",
+      "http": 200,
+      "segundos": 0.16
+    },
+    {
+      "vista": "Analitica",
+      "endpoint": "/api/analitica/mercado?desde=2025-01-01&hasta=2025-12-31",
+      "http": 200,
+      "segundos": 0.75
+    },
+    {
+      "vista": "Empresas",
+      "endpoint": "/api/analitica/empresas?desde=2025-01-01&hasta=2025-12-31",
+      "http": 200,
+      "segundos": 0.64
+    },
+    {
+      "vista": "Riesgo del dia",
+      "endpoint": "/api/resumen?version=rf-bvl-gold-v3&horizonte=5",
+      "http": 200,
+      "segundos": 0.21
+    },
+    {
+      "vista": "Por valor / Predicciones",
+      "endpoint": "/api/nemonicos?version=rf-bvl-gold-v3&horizonte=5",
+      "http": 200,
+      "segundos": 0.17
+    },
+    {
+      "vista": "Seguimiento",
+      "endpoint": "/api/corridas?n=3",
+      "http": 200,
+      "segundos": 0.2
+    }
+  ],
+  "carga": {
+    "http": 503,
+    "respuesta": "{\"error\":\"Modo gcp sin configurar: BRONZE_LANDING_BUCKET\",\"tipo\":\"configuracion\"}"
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "eventarc_automatic_activation": false,
+  "execution_mode": "SUPERVISADO",
+  "gold_batch": "bvl-gold-t21-20261129-002",
+  "gold_registry": {
+    "generation": "1796006702007816",
+    "sha256": "9c42c3f8e29d49c5d84612e3fab69cf113a579e957d11dfe3f0503d53ebd993a",
+    "size_bytes": 3435,
+    "uri": "gs://bvl26-control-7f3a9c/version_registry/gold/current.json"
+  },
+  "gold_result": {
+    "generation": "1796029748938079",
+    "sha256": "0d5ad792b0ea7b4a160a6abde6331ed95e2c9b3922ea4b8ded01b404029b63ff",
+    "size_bytes": 1436,
+    "uri": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/resultado_run.json"
+  },
+  "gold_signature": {
+    "generation": "1796029745332173",
+    "sha256": "4d9e21ebf8e302bca440403f252dab31920510607fe5e4b5979117ac833535b9",
+    "size_bytes": 72,
+    "uri": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/resultado_run.json.sig"
+  },
+  "gold_total": 110255,
+  "ml_result": {
+    "generation": "1796033158067765",
+    "sha256": "3c7a5ed55e342dd4303d2004b5e9156127922580fdaa79a151e6540d7722a2ec",
+    "size_bytes": 2778,
+    "uri": "gs://bvl26-control-7f3a9c/audit/ml/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=ml-bvl-20261130T095249Z/result.json"
+  },
+  "ml_runtime_image": "southamerica-west1-docker.pkg.dev/bvl-analytics-2026/bvl-dataproc-f8/gold-ml-runtime@sha256:470abdd576ccb0807a237bd487242d79ab496d17bbec9d54242b41755c62a106",
+  "reanudacion": "bloque6_ml",
+  "release_receipt": {
+    "generation": "1796029830037620",
+    "sha256": "484844efed9c8bb9b2f966da4e88610cebf8b566ebaa4a23e7d493c84957e371",
+    "size_bytes": 1649,
+    "uri": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/release/release_receipt.json"
+  },
+  "status": "FASE_8_CERRADA_SUPERVISADA_OK"
+}

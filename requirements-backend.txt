@@ -1,0 +1,11 @@
+# Dependencias del backend web (Cloud Run). Sin Spark: el dashboard nunca ejecuta el pipeline.
+pandas>=2.0,<3
+numpy>=1.24,<3
+fastapi>=0.115,<1
+starlette>=0.40,<2
+uvicorn>=0.30,<1
+python-multipart>=0.0.9
+google-cloud-bigquery>=3,<4
+google-cloud-storage>=2.18,<4
+google-cloud-workflows>=1.15,<2
+db-dtypes>=1.2,<2

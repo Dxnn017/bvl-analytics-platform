@@ -1,0 +1,8 @@
+# SOLO PRUEBA LOCAL (no se publica): agrega Java 17 y PySpark 3.5.3 fuera del venv para ejecutar el pipeline ML
+# real con el mismo intérprete /opt/f8-venv/bin/python de la imagen candidata.
+ARG BASE
+FROM ${BASE}
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends openjdk-17-jre-headless && rm -rf /var/lib/apt/lists/*
+RUN /opt/f8-venv/bin/pip install --no-cache-dir --disable-pip-version-check --no-deps --target /opt/prueba-pyspark pyspark==3.5.3 py4j==0.10.9.7
+USER spark

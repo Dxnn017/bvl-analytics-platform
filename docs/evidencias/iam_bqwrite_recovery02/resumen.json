@@ -1,0 +1,24 @@
+{
+  "recurso": "projects/bvl-analytics-2026",
+  "binding_retirado": {
+    "role": "projects/bvl-analytics-2026/roles/bvlBqFinalWriter",
+    "members": [
+      "serviceAccount:sa-bvl-bigquery@bvl-analytics-2026.iam.gserviceaccount.com"
+    ],
+    "condition": {
+      "expression": "((resource.name == 'projects/bvl-analytics-2026/datasets/gold_analytics/tables/mercado_valor_diario' || resource.name == 'projects/bvl-analytics-2026/datasets/gold_analytics_staging/tables/mercado_valor_diario_delta' || resource.name == 'projects/bvl-analytics-2026/datasets/gold_analytics_control/tables/incremental_batches_v2' || resource.name == 'projects/bvl-analytics-2026/datasets/gold_analytics_control/tables/product_versions_v2' || resource.name == 'projects/bvl-analytics-2026/datasets/gold_analytics_control/tables/version_history_v2' || resource.name == 'projects/bvl-analytics-2026/datasets/gold_analytics_control/tables/incremental_attempt_bindings_v3' || resource.name == 'projects/bvl-analytics-2026/datasets/gold_analytics_control/tables/incremental_groups_v3') && request.time < timestamp('2026-11-30T09:30:00Z')) && request.time >= timestamp('2026-11-30T01:30:00Z')",
+      "title": "F8Close002BQWriteRecovery02"
+    }
+  },
+  "bindings_antes": 52,
+  "bindings_despues": 51,
+  "demas_bindings_identicos": true,
+  "auditConfigs_identicos": true,
+  "F8Close002BQReadRecovery02_conservado": true,
+  "etag_antes": "BwZhdrwmrMY=",
+  "etag_despues": "BwZheinKLmE=",
+  "sha256_antes": "6ac763189c42c9f9cce0ccfc0e9f0c7e7487dc20e60c676dc6d76c9fc67e26cb",
+  "sha256_despues": "cbf119c708de920e1b2e3fe2505b7721df4e560fd43883399f27a7cc31e91192",
+  "verificado_utc": "2026-11-30T08:26:28+00:00",
+  "autorizado_por": "Quality (Liz), mensaje 2026-11-30"
+}

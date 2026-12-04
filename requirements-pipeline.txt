@@ -1,0 +1,12 @@
+# Servicio público bvl-pipeline (Cloud Run): backend web + pipeline local con Spark MLlib.
+# PySpark 3.5 exige numpy<2 (igual que la imagen de Dataproc).
+pandas==2.2.3
+numpy==1.26.4
+pyspark==3.5.8
+setuptools>=70
+fastapi>=0.115,<1
+starlette>=0.40,<2
+uvicorn>=0.30,<1
+python-multipart>=0.0.9
+google-cloud-storage>=2.18,<4
+google-genai>=1.30,<4

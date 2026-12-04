@@ -1,0 +1,373 @@
+# bvl-ingesta-e2e v3 — Orquestación CANDIDATA de punta a punta, REANUDABLE (NO desplegada; a ratificar).
+#
+# Entradas (todas idempotentes; reintentos automáticos: 0):
+#   a) Eventarc object.finalized en bvl26-bronze-7f3a9c, objeto landing/(smv|bvl)/cotizaciones/*.json → lote nuevo.
+#   b) Eventarc object.finalized en bvl26-control-7f3a9c, objeto manifests/bronze/<fuente>/run_id=<run>/manifest.json
+#      → Quality acaba de aprobar el Bronze: REANUDA ese run desde Silver.
+#   b2) Eventarc en bvl26-control-7f3a9c, objeto authorizations/ml/run_id=<run>/attempt_id=<ml>/authorization.sig
+#      → Quality autorizó el ML: REANUDA (Bronze, Silver y Gold ya hechos se saltan; mismo intento ML).
+#   c) Ejecución manual con {run_id} → reanuda ese run desde donde quedó.
+# Al reanudar no se duplica nada: el Bronze no se vuelve a promover, un Silver con recibo se reutiliza
+# (SIN_CAMBIOS / BLOQUEADO / FALLO terminan sin reintentar) y un Gold con resultado final verificado no se
+# vuelve a ejecutar. Cuenta: sa-bvl-orchestrator. No firma ni autoriza: verifica referencias de Quality.
+#
+# Un mismo run_id; intentos separados por etapa: silver-bvl-<UTC>Z · gold-bvl-<UTC>Z · ml-bvl-<UTC>Z.
+# Gold se verifica desde su resultado final create-only (no desde la respuesta del workflow); ML exige
+# autorización ML separada de Quality (Gold publica ml_execution_allowed=false) y corre con --enable-final-gold-write false.
+#
+# Variables del workflow: ORQUESTADOR_URL, MAX_ESPERA_QUALITY (minutos, def. 120), GOLD_WORKFLOW
+#   (def. bvl-gold-incremental-f8), ML_MAIN_URI, ML_PY_FILES, ML_MODEL_VERSION, ML_MODEL_URI (vacía = entrenamiento
+#   inicial del modelo oficial), ML_SPLIT (def. 2024-12-31), ML_VERIFICADOR_QUALITY ("modulo:funcion" de Quality;
+#   el job se niega a correr sin él). ML_PY_FILES admite varias URIs separadas por coma (bvl_ml.zip + verificador).
+# Variables del servicio de orquestación: SILVER_PUBLICACION_URI_TEMPLATE, GOLD_RESULT_URI_TEMPLATE,
+#   POLITICA_QUALITY_REF, VERIFICADOR_QUALITY, RELEASE_SILVER_REF.
+main:
+  params: [entrada]
+  steps:
+    - init:
+        assign:
+          - proyecto: ${sys.get_env("GOOGLE_CLOUD_PROJECT_ID")}
+          - region: "southamerica-west1"
+          - orq: ${sys.get_env("ORQUESTADOR_URL")}
+          - bronze: "bvl26-bronze-7f3a9c"
+          - control: "bvl26-control-7f3a9c"
+          - max_espera: ${int(default(sys.get_env("MAX_ESPERA_QUALITY"), "120"))}
+          - gold_wf: ${default(sys.get_env("GOLD_WORKFLOW"), "bvl-gold-incremental-f8")}
+          - bucket: ""
+          - objeto: ""
+          - generacion: ""
+          - run_id: ""
+    - normalizar_entrada:
+        switch:
+          - condition: ${"data" in entrada}
+            assign:
+              - bucket: ${entrada.data.bucket}
+              - objeto: ${entrada.data.name}
+              - generacion: ${string(entrada.data.generation)}
+          - condition: ${"run_id" in entrada}
+            assign:
+              - run_id: ${entrada.run_id}
+            next: reanudar
+          - condition: true
+            assign:
+              - bucket: ${text.split(text.replace_all(entrada.gcs_uri, "gs://", ""), "/")[0]}
+              - objeto: ${text.replace_all(entrada.gcs_uri, "gs://" + bucket + "/", "")}
+              - generacion: ${string(entrada.generation)}
+    - clasificar_objeto:
+        switch:
+          - condition: ${bucket == control and text.match_regex(objeto, "^manifests/bronze/(smv|bvl)/cotizaciones/run_id=[A-Za-z0-9_-]+/manifest\\.json$")}
+            assign:
+              - run_id: ${text.replace_all(text.split(objeto, "/")[4], "run_id=", "")}
+            next: reanudar
+          - condition: ${bucket == control and text.match_regex(objeto, "^authorizations/ml/run_id=[A-Za-z0-9_-]+/attempt_id=[A-Za-z0-9_-]+/authorization\\.sig$")}
+            assign:
+              - run_id: ${text.replace_all(text.split(objeto, "/")[2], "run_id=", "")}
+            next: reanudar
+          - condition: ${bucket != bronze or not text.match_regex(objeto, "^landing/(smv|bvl)/cotizaciones/.+\\.json$")}
+            return: {estado: "IGNORADO", motivo: "El objeto no es un lote del landing ni un manifest Bronze oficial"}
+    - promover_bronze:
+        try:
+          call: http.post
+          args:
+            url: ${orq + "/promover"}
+            auth: {type: OIDC}
+            body: {landing_uri: '${"gs://" + bucket + "/" + objeto}', landing_generation: '${generacion}'}
+          result: promo
+        except:
+          as: e
+          steps:
+            - rechazo_promocion:
+                return: {estado: "RECHAZADO", fase: "PROMOCION_BRONZE", motivo: '${default(map.get(e, "body"), e)}'}
+    - tomar_run:
+        assign:
+          - run_id: ${promo.body.run_id}
+        next: reanudar
+    # ---------------------------------------------------------------- desde aquí, idempotente por run_id
+    - reanudar:
+        call: http.get
+        args:
+          url: ${orq + "/estado-bronze"}
+          auth: {type: OIDC}
+          query: {run_id: '${run_id}'}
+        result: bronze_estado
+    - verificar_bronze:
+        switch:
+          - condition: ${map.get(bronze_estado.body, "quality_approved") != true}
+            return: {estado: "PENDIENTE_QUALITY_BRONZE", run_id: '${run_id}', reanudable: true,
+                     detalle: "Se reanuda solo cuando Quality cree el manifest oficial (disparador b) o con {run_id}."}
+    - asignar_intentos:
+        assign:
+          - sello: ${text.replace_all(text.replace_all(text.substring(time.format(sys.now()), 0, 19), "-", ""), ":", "") + "Z"}
+          - silver_attempt: ${"silver-bvl-" + sello}
+          - gold_attempt: ${"gold-bvl-" + sello}
+          - ml_attempt: ${"ml-bvl-" + sello}
+          - espera: 0
+    - silver_previo:
+        call: http.get
+        args:
+          url: ${orq + "/ultimo-intento-silver"}
+          auth: {type: OIDC}
+          query: {run_id: '${run_id}'}
+        result: previo
+    - decidir_silver:
+        switch:
+          - condition: ${previo.body.estado == "STAGING_VALIDADO_NO_PUBLICADO"}
+            assign:
+              - silver_attempt: ${previo.body.attempt_id}
+              - recibo: ${previo}
+            next: preparar_espera_publicacion
+          - condition: ${previo.body.estado == "SIN_CAMBIOS"}
+            return: {estado: "SIN_CAMBIOS", run_id: '${run_id}', attempt_id: '${previo.body.attempt_id}', reutilizado: true}
+          - condition: ${previo.body.estado != "SIN_INTENTOS"}
+            return: {estado: "RECHAZADO", fase: '${"SILVER_" + previo.body.estado}', run_id: '${run_id}', attempt_id: '${previo.body.attempt_id}',
+                     motivo: "Recibo Silver terminal; requiere conciliación de Quality (sin reintento automático)."}
+    - solicitar_autorizacion:
+        call: http.post
+        args:
+          url: ${orq + "/solicitar-autorizacion"}
+          auth: {type: OIDC}
+          body: {run_id: '${run_id}', attempt_id: '${silver_attempt}'}
+    - preparar_f8:
+        call: http.post
+        args:
+          url: ${orq + "/preparar-f8"}
+          auth: {type: OIDC}
+          body: {run_id: '${run_id}', attempt_id: '${silver_attempt}'}
+        result: prep
+    - esperar_quality:
+        switch:
+          - condition: ${prep.body.estado == "LISTO"}
+            next: silver_f8
+          - condition: ${prep.body.estado == "PENDIENTE_QUALITY_SILVER" and espera < max_espera}
+            next: dormir_quality
+        next: fin_pendiente_quality
+    - dormir_quality:
+        call: sys.sleep
+        args: {seconds: 60}
+    - contar_espera:
+        assign:
+          - espera: ${espera + 1}
+        next: preparar_f8
+    - fin_pendiente_quality:
+        return: {estado: '${prep.body.estado}', run_id: '${run_id}', attempt_id: '${silver_attempt}', reanudable: true,
+                 faltan: '${default(map.get(prep.body, "faltan"), [])}'}
+    - silver_f8:
+        call: googleapis.workflowexecutions.v1.projects.locations.workflows.executions.run
+        args:
+          workflow_id: bvl-incremental-f8
+          location: ${region}
+          project_id: ${proyecto}
+          argument: ${prep.body.argumento_f8}
+        result: silver
+    - recibo_silver:
+        call: http.get
+        args:
+          url: ${orq + "/resultado-silver"}
+          auth: {type: OIDC}
+          query: {run_id: '${run_id}', attempt_id: '${silver_attempt}'}
+        result: recibo
+    - evaluar_silver:
+        switch:
+          - condition: ${recibo.body.estado == "SIN_CAMBIOS"}
+            return: {estado: "SIN_CAMBIOS", run_id: '${run_id}', attempt_id: '${silver_attempt}'}
+          - condition: ${recibo.body.estado != "STAGING_VALIDADO_NO_PUBLICADO"}
+            return: {estado: "RECHAZADO", fase: '${"SILVER_" + recibo.body.estado}', run_id: '${run_id}', attempt_id: '${silver_attempt}'}
+    - preparar_espera_publicacion:
+        assign:
+          - espera: 0
+    - verificar_publicacion_silver:
+        call: http.get
+        args:
+          url: ${orq + "/verificar-publicacion-silver"}
+          auth: {type: OIDC}
+          query: {run_id: '${run_id}'}
+        result: pub
+    - evaluar_publicacion_silver:
+        switch:
+          - condition: ${pub.body.estado == "VERIFICADO"}
+            next: gold_previo
+          - condition: ${pub.body.estado == "PENDIENTE" and espera < max_espera}
+            next: dormir_publicacion
+        next: fin_sin_publicacion
+    - dormir_publicacion:
+        call: sys.sleep
+        args: {seconds: 60}
+    - contar_publicacion:
+        assign:
+          - espera: ${espera + 1}
+        next: verificar_publicacion_silver
+    - fin_sin_publicacion:
+        return: {estado: "PROCESADO", fase: '${"SILVER_PUBLICACION_" + pub.body.estado}', motivo: '${default(map.get(pub.body, "motivo"), "")}',
+                 run_id: '${run_id}', attempt_id: '${silver_attempt}', reanudable: true}
+    - gold_previo:
+        call: http.get
+        args:
+          url: ${orq + "/verificar-gold"}
+          auth: {type: OIDC}
+          query: {run_id: '${run_id}'}
+        result: gold
+    - decidir_gold:
+        switch:
+          - condition: ${gold.body.estado == "VERIFICADO"}
+            next: evaluar_gold
+          - condition: ${gold.body.estado == "NO_VERIFICADO"}
+            return: {estado: "PENDIENTE_VALIDACION_GOLD", run_id: '${run_id}', motivo: '${default(map.get(gold.body, "motivo"), "")}', ml_executed: false}
+    - gold_incremental:
+        call: googleapis.workflowexecutions.v1.projects.locations.workflows.executions.run
+        args:
+          workflow_id: ${gold_wf}
+          location: ${region}
+          project_id: ${proyecto}
+          argument: {run_id: '${run_id}', attempt_id: '${gold_attempt}', silver_recibo: '${pub.body.recibo}'}
+        result: gold_respuesta
+    - verificar_gold:
+        call: http.get
+        args:
+          url: ${orq + "/verificar-gold"}
+          auth: {type: OIDC}
+          query: {run_id: '${run_id}', attempt_id: '${gold_attempt}'}
+        result: gold
+    - evaluar_gold:
+        switch:
+          - condition: ${gold.body.estado != "VERIFICADO"}
+            return: {estado: "PENDIENTE_VALIDACION_GOLD", run_id: '${run_id}', motivo: '${default(map.get(gold.body, "motivo"), "")}', ml_executed: false}
+    # Gold publica ml_execution_allowed=false y ml_requires_separate_authorization=true: Gold NO autoriza ML.
+    # El ML corre solo con la autorización separada de Quality para (run_id, intento ML).
+    - ml_previo:
+        call: http.get
+        args:
+          url: ${orq + "/ultimo-intento-ml"}
+          auth: {type: OIDC}
+          query: {run_id: '${run_id}'}
+        result: ml_prev
+    - decidir_intento_ml:
+        switch:
+          - condition: ${ml_prev.body.estado == "SOLICITADO"}
+            assign:
+              - ml_attempt: ${ml_prev.body.attempt_id}
+    - solicitar_autorizacion_ml:
+        call: http.post
+        args:
+          url: ${orq + "/solicitar-autorizacion-ml"}
+          auth: {type: OIDC}
+          body: {run_id: '${run_id}', attempt_id: '${ml_attempt}', modelo_uri: '${default(sys.get_env("ML_MODEL_URI"), "")}',
+                 modelo_version: '${sys.get_env("ML_MODEL_VERSION")}'}
+        result: sol_ml
+    - revisar_solicitud_ml:
+        switch:
+          - condition: ${not (sol_ml.body.estado in ["SOLICITADA", "YA_SOLICITADA"])}
+            return: {estado: "PUBLICADO", run_id: '${run_id}', gold: '${gold.body}', ml_executed: false, ml: '${sol_ml.body}'}
+    - preparar_espera_ml:
+        assign:
+          - espera_ml: 0
+    - verificar_autorizacion_ml:
+        call: http.get
+        args:
+          url: ${orq + "/verificar-autorizacion-ml"}
+          auth: {type: OIDC}
+          query: {run_id: '${run_id}', attempt_id: '${ml_attempt}'}
+        result: aut_ml
+    - evaluar_autorizacion_ml:
+        switch:
+          - condition: ${aut_ml.body.estado == "AUTORIZADO_VERIFICADO"}
+            next: modelo_ml
+          - condition: ${aut_ml.body.estado == "NO_AUTORIZADO"}
+            return: {estado: "PUBLICADO", run_id: '${run_id}', gold: '${gold.body}', ml_executed: false, ml: '${aut_ml.body}',
+                     motivo: "Autorización ML presente pero no acreditada por Quality"}
+          - condition: ${espera_ml < max_espera}
+            next: dormir_ml
+        next: fin_sin_autorizacion_ml
+    - dormir_ml:
+        call: sys.sleep
+        args: {seconds: 60}
+    - contar_ml:
+        assign:
+          - espera_ml: ${espera_ml + 1}
+        next: verificar_autorizacion_ml
+    - fin_sin_autorizacion_ml:
+        return: {estado: "PUBLICADO", run_id: '${run_id}', gold: '${gold.body}', ml_executed: false, ml: '${aut_ml.body}',
+                 ml_attempt: '${ml_attempt}', reanudable: true,
+                 detalle: "Se reanuda solo cuando Quality cree authorization.sig del intento ML (disparador b2) o con {run_id}."}
+    - modelo_ml:
+        call: ml_riesgo
+        args: {proyecto: '${proyecto}', region: '${region}', run_id: '${run_id}', attempt_id: '${ml_attempt}', versiones: '${gold.body.versiones_gold}'}
+        result: ml
+    - fin:
+        return:
+          estado: ${if(ml.estado == "SUCCEEDED", "PUBLICADO_ML_STAGING", "PUBLICADO")}
+          run_id: ${run_id}
+          intentos: {silver: '${silver_attempt}', gold: '${gold.body.attempt_id}', ml: '${ml_attempt}'}
+          gold: ${gold.body}
+          ml: ${ml}
+          ml_executed: true
+
+# Job ML en Dataproc Serverless 2.2 con las versiones Gold verificadas. Publicación final ML desactivada:
+# requiere autorización independiente (contrato Gold v2: ml_requires_separate_authorization).
+ml_riesgo:
+  params: [proyecto, region, run_id, attempt_id, versiones]
+  steps:
+    - identificadores:
+        assign:
+          - rid: ${text.to_lower(text.replace_all(run_id, "_", "-"))}
+          - rid_corto: ${if(len(rid) > 42, text.substring(rid, len(rid) - 42, len(rid)), rid)}
+          - att: ${text.to_lower(text.replace_all(attempt_id, "_", "-"))}
+          - att_corto: ${if(len(att) > 16, text.substring(att, len(att) - 16, len(att)), att)}
+          - batch_id: ${"ml-" + rid_corto + "-" + att_corto}
+          - polls: 0
+          - split: ${default(sys.get_env("ML_SPLIT"), "2024-12-31")}
+          - modelo_uri: ${default(sys.get_env("ML_MODEL_URI"), "")}
+          - comunes: ["--env", "gcp", "--version", '${sys.get_env("ML_MODEL_VERSION")}', "--split", '${split}',
+                      "--gold", '${versiones.mercado_valor_diario}', '${versiones.actividad_sab_diaria}', '${versiones.empresa_trimestre}',
+                      "--run-id", '${run_id}', "--attempt-id", '${attempt_id}', "--enable-final-gold-write", "false",
+                      "--verificador-quality", '${default(sys.get_env("ML_VERIFICADOR_QUALITY"), "")}']
+          - args_ml: ${comunes}
+    # Con ML_MODEL_URI: puntúa con el modelo oficial. Sin ella (solo la primera vez): entrena el modelo oficial
+    # y lo guarda en gs://bvl26-gold-7f3a9c/ml/modelos/<version>/<run_id>_attempt_<attempt>/ (nunca sobrescribe).
+    - modo_modelo:
+        switch:
+          - condition: ${modelo_uri != ""}
+            assign:
+              - args_ml: ${list.concat(list.concat(list.concat(comunes, "--load-model"), "--model"), modelo_uri)}
+    - lanzar:
+        try:
+          call: http.post
+          args:
+            url: ${"https://dataproc.googleapis.com/v1/projects/" + proyecto + "/locations/" + region + "/batches"}
+            auth: {type: OAuth2}
+            query: {batchId: '${batch_id}'}
+            body:
+              runtimeConfig: {version: "2.2"}
+              environmentConfig:
+                executionConfig: {serviceAccount: "sa-bvl-ml@bvl-analytics-2026.iam.gserviceaccount.com"}
+              pysparkBatch:
+                mainPythonFileUri: ${sys.get_env("ML_MAIN_URI")}
+                pythonFileUris: ${text.split(sys.get_env("ML_PY_FILES"), ",")}
+                args: ${args_ml}
+        except:
+          as: e
+          steps:
+            - batch_existente:
+                switch:
+                  - condition: ${map.get(e, "code") == 409}
+                    next: consultar
+            - relanzar_error:
+                raise: ${e}
+    - consultar:
+        call: http.get
+        args:
+          url: ${"https://dataproc.googleapis.com/v1/projects/" + proyecto + "/locations/" + region + "/batches/" + batch_id}
+          auth: {type: OAuth2}
+        result: b
+    - terminado:
+        switch:
+          - condition: ${b.body.state in ["SUCCEEDED", "FAILED", "CANCELLED"]}
+            return: {estado: '${b.body.state}', batch: '${b.body.name}', versiones_gold: '${versiones}'}
+          - condition: ${polls >= 120}
+            return: {estado: "SIN_CONFIRMAR", batch: '${b.body.name}'}
+    - dormir:
+        call: sys.sleep
+        args: {seconds: 30}
+    - contar:
+        assign:
+          - polls: ${polls + 1}
+        next: consultar

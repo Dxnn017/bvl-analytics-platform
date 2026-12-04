@@ -1,0 +1,473 @@
+{
+  "generado_utc": "2026-11-30T08:50:45Z",
+  "script": "ops/cierre_gold_bloque5/reanudar_fase8_002_persistir.py",
+  "script_sha256": "14ead4ceb01641e30cc37d596d8774c193426849aa6351a1e260cc28742f2a10",
+  "resultado": "CHECKPOINT_REAL_VERIFICADO",
+  "estado": {
+    "persistir": "PENDIENTE",
+    "liberar": "PENDIENTE",
+    "ml": "PENDIENTE"
+  },
+  "objetos_fijados_verificados": {
+    "AUDIT/remote_jobs/exclusion/claim.json": {
+      "generation": "1795989834961292",
+      "sha256": "e712f94a1dbf764792da1bd85e7455e804de85f890ca45be878fee449f5ac74f"
+    },
+    "AUDIT/remote_jobs/exclusion/receipt.json": {
+      "generation": "1795989836674394",
+      "sha256": "b579d7842c4b4c4bbb8ca809f75045648ab678a03688c4f9c4a69fa5b118e370"
+    },
+    "AUDIT/remote_jobs/bigquery/claim.json": {
+      "generation": "1795993531436124",
+      "sha256": "43cc7a051b317eebe6dded3969151c4290dbd56ede951534ccecddb98f215289"
+    },
+    "AUDIT/remote_jobs/bigquery/receipt.json": {
+      "generation": "1796002251432973",
+      "sha256": "44eebf057f348a1de6e8dc3abfef822c95b99d71a24654ba5498d4cf5ca0a66d"
+    },
+    "AUDIT/remote_jobs/transferir/claim.json": {
+      "generation": "1796006445633067",
+      "sha256": "d45d55d153f7965c1cdb9284fc1761bb8320c7f124339f6137f07134f0dcceac"
+    },
+    "AUDIT/remote_jobs/transferir/receipt.json": {
+      "generation": "1796006473629712",
+      "sha256": "6f9d502ee7d6c03be75208692df18d91192fd4f50083fa3694001a7de9ebab4f"
+    },
+    "AUDIT/remote_jobs/registro/claim.json": {
+      "generation": "1796006697531035",
+      "sha256": "9fdd01711004e3a393ed163c06253cde62bbe01dabaa74a92634a7877ce9a337"
+    },
+    "AUDIT/remote_jobs/registro/receipt.json": {
+      "generation": "1796006702530915",
+      "sha256": "e7eccfc291cb37d8a6653ede5c929ebfff0d1bb812b4d7c773e608a1fc66cd79"
+    },
+    "AUDIT/remote_jobs/etiquetas/claim.json": {
+      "generation": "1796006809339972",
+      "sha256": "22bd806726a6f99a58cc92d7d4b76a93b658a71f5688748ece7ea69ccf65033d"
+    },
+    "AUDIT/remote_jobs/etiquetas/receipt.json": {
+      "generation": "1796006811834529",
+      "sha256": "1e5e3132116a14c6828ca29a27e310b8c0d1a9b65abb3ae3f156930a1a654484"
+    },
+    "AUDIT/remote_jobs/reconciliar/claim.json": {
+      "generation": "1796006918737611",
+      "sha256": "57a19ebe8c24bad259ffddd8e91b5d5e10cbb729726ea08ffe0274d25b1ce1ad"
+    },
+    "AUDIT/remote_jobs/reconciliar/receipt.json": {
+      "generation": "1796009258430726",
+      "sha256": "f51ddec272c256f7f0c22d43615ccdbe75c0b30980e4cd2acca7e2cc8b9fc029"
+    },
+    "AUDIT/remote_jobs/reconciliar/recoveries/01/claim.json": {
+      "generation": "1796009252534232",
+      "sha256": "74ebc86ef420ecbbf0375f8d9a9ea57b791a29ab8091d76785c25150bd4644b4"
+    },
+    "AUDIT/remote_jobs/reconciliar/recoveries/01/receipt.json": {
+      "generation": "1796009258032912",
+      "sha256": "15ec14b1e04ebcd9f74fab520d68b8e4d160bba5717631c74f54836485e51b90"
+    },
+    "AUDIT/recoveries/bigquery/02/receipt.json": {
+      "generation": "1796002251032265",
+      "sha256": "fec8dbe44c3e64e11e69131a4c813ffda7e4b36be89a96b46b79dc00fa605e44"
+    },
+    "AUTH/recovery/reconciliar-03/recovery_authorization.json": {
+      "generation": "1796008652079644",
+      "sha256": "3cae9598ec4ae2a662ed4440aac52d4b306ccf69fcfadb38e60c6feeed725c30"
+    },
+    "AUTH/recovery/reconciliar-03/recovery_authorization.sig": {
+      "generation": "1796008654073795",
+      "sha256": "397e7026c21dd8c51495e96c60112a3c8a6656a55e0b2eff1f64cc32eb4dc112"
+    },
+    "AUTH/recovery/bigquery-02/bigquery_authorization_renovada.json": {
+      "generation": "1796001932057587",
+      "sha256": "4c5ec7f108efd5daf9ff02d21d98721c58d3003564361162be07418e96571fb6"
+    },
+    "AUTH/recovery/bigquery-02/bigquery_authorization_renovada.sig": {
+      "generation": "1796001935534885",
+      "sha256": "bbb3204c5ca84288a9f634b2e71883678fc9bc56eaa5a16cff25ec86fd9987d6"
+    },
+    "AUTH/registry_reference.json": {
+      "generation": "1796006844316217",
+      "sha256": "51b0d53c6f405a4d341446b7330163f15164ea6597f135b1d9415a9563a8249a"
+    },
+    "C/version_registry/gold/current.json": {
+      "generation": "1796006702007816",
+      "sha256": "9c42c3f8e29d49c5d84612e3fab69cf113a579e957d11dfe3f0503d53ebd993a"
+    },
+    "AUTH/transferir_input.json": {
+      "generation": "1796006371169660",
+      "sha256": "8297fec96913409b0488008d178c935a3eea8614d09febc90cb94ecabc62c336"
+    },
+    "AUTH/transferir_input.sig": {
+      "generation": "1796006371499558",
+      "sha256": "3a904e34713c0e59f6e7df2d83d441d7bda6f3cb374162e76933d093a218f157"
+    },
+    "AUTH/registro_input.json": {
+      "generation": "1796006626947216",
+      "sha256": "7ca695d1f507c6a593cb8d2f191869305b7dfd1a505c1141c94f826c5168ca61"
+    },
+    "AUTH/registro_input.sig": {
+      "generation": "1796006627191278",
+      "sha256": "d47b31f9311b2282d6f28fb814d8816cf4cf22fa42027014fa4d3a4d8cfd03cc"
+    },
+    "AUTH/etiquetas_input.json": {
+      "generation": "1796006739350328",
+      "sha256": "b52c9b543d6bda6345d56540ae445e777f619d07590d8d469943d845d0a65faf"
+    },
+    "AUTH/etiquetas_input.sig": {
+      "generation": "1796006739601407",
+      "sha256": "defab9ed9052e2c2e6dac528cceb83359d98b85d4476d74564861db017c967db"
+    },
+    "AUTH/reconciliar_input.json": {
+      "generation": "1796006847408477",
+      "sha256": "7ff5ad4db010871897dafb07b982a9c58d7b362ed2c7a0bc5c566c16b6a26ceb"
+    },
+    "AUTH/reconciliar_input.sig": {
+      "generation": "1796006847669534",
+      "sha256": "323ef00776a036d50032561a076edc136472e03172a21204fbd46479afd40455"
+    }
+  },
+  "etapas_reutilizadas": {
+    "exclusion": "EXCLUSION_VERIFIED_CANDIDATE",
+    "bigquery": "SEQUENCE_VALIDATED_CANDIDATE",
+    "transferir": "PHYSICAL_PUBLICATION_CANDIDATE",
+    "registro": "REGISTRY_CAS_VERIFIED",
+    "etiquetas": "BIGQUERY_LABELS_VERIFIED",
+    "reconciliar": "FINAL_READONLY_REVIEW_READY"
+  },
+  "registro_vigente": {
+    "generation": "1796006702007816",
+    "sha256": "9c42c3f8e29d49c5d84612e3fab69cf113a579e957d11dfe3f0503d53ebd993a",
+    "size_bytes": 3435,
+    "uri": "gs://bvl26-control-7f3a9c/version_registry/gold/current.json"
+  },
+  "resultado_oficial_destino": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/resultado_run.json",
+  "vista_previa_sin_firma": {
+    "autorizacion_operativa_persistir": {
+      "ruta": "gs://bvl26-control-7f3a9c/authorizations/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/cierre_productivo/recovery/persistir-04/bigquery_authorization_renovada.json",
+      "sha256": "78d1a0e6233855a076f8c21e4cea7426a3a96e56627bfb17d18415cfdfa4b937",
+      "not_before_utc": "2026-11-30T08:50:40Z",
+      "expires_at_utc": "2026-11-30T10:20:45Z",
+      "authorization_id": "gold-t22-20261129T220000Z-bigquery-persistir-04",
+      "diferencias_con_original": [
+        "authorization_id",
+        "expires_at_utc",
+        "not_before_utc"
+      ]
+    },
+    "resultado_oficial": {
+      "schema_version": "BVL-T22-GOLD-FINAL-RESULT-v1",
+      "status": "PUBLISHED",
+      "result_uri": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/resultado_run.json",
+      "previous_gold_version": "v01-gold-v3-20261128t175208z-067ad9ef",
+      "applied_gold_version": "v02-gold-t21-20261129",
+      "counts": {
+        "mercado_valor_diario": 83186,
+        "actividad_sab_diaria": 21911,
+        "empresa_trimestre": 5158
+      },
+      "total_gold_rows": 110255,
+      "insertions": 56,
+      "updates": 0,
+      "deletions": 0,
+      "reconciliation_sha256": "5f8ab6b73b3eacbe059d58df68ec4d10cd52b8bff136a709c3d9c6f25c182f7e",
+      "not_before_utc": "2026-11-30T08:50:42Z",
+      "expires_at_utc": "2026-11-30T09:30:47Z",
+      "supplement_sha256": "6651769ade73a3c4c9aefd23dcc0ceddc96f90a299da52d6158b307e6e4d3f7a"
+    }
+  },
+  "accesos_requeridos_a_cubrir": {
+    "sa-bvl-bigquery@bvl-analytics-2026.iam.gserviceaccount.com": [
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/authorizations/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/cierre_productivo/bigquery_datos.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/authorizations/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/cierre_productivo/registry_reference.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/authorizations/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/cierre_productivo/persistir_input.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/authorizations/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/cierre_productivo/persistir_input.sig"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/authorizations/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/cierre_productivo/official_result.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/authorizations/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/cierre_productivo/official_result.sig"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/authorizations/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/cierre_productivo/recovery/persistir-04/bigquery_authorization_renovada.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/authorizations/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/cierre_productivo/recovery/persistir-04/bigquery_authorization_renovada.sig"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/authorizations/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/quality.pem"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/version_registry/gold/current.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/locks/recurrent/gold/mercado_valor_diario/active.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/locks/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/claim.json"
+      },
+      {
+        "permiso": "storage.objects.create",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/remote_jobs/persistir/claim.json"
+      },
+      {
+        "permiso": "storage.objects.create",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/remote_jobs/persistir/receipt.json"
+      },
+      {
+        "permiso": "storage.objects.create",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/resultado_run.json"
+      },
+      {
+        "permiso": "storage.objects.create",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/resultado_run.json.sig"
+      }
+    ],
+    "sa-bvl-release@bvl-analytics-2026.iam.gserviceaccount.com": [
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/authorizations/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/cierre_productivo/release_authorization.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/authorizations/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/cierre_productivo/release_authorization.sig"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/authorizations/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/quality.pem"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/locks/recurrent/gold/mercado_valor_diario/active.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/locks/recurrent/gold/mercado_valor_diario/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/claim.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/resultado_run.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/resultado_run.json.sig"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/release/terminal_jobs.json"
+      },
+      {
+        "permiso": "storage.objects.create",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/release/release_intent.json"
+      },
+      {
+        "permiso": "storage.objects.create",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/release/release_receipt.json"
+      },
+      {
+        "permiso": "storage.objects.delete",
+        "objeto": "gs://bvl26-control-7f3a9c/locks/recurrent/gold/mercado_valor_diario/active.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/remote_jobs/exclusion/claim.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/remote_jobs/exclusion/receipt.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/remote_jobs/bigquery/claim.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/remote_jobs/bigquery/receipt.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/remote_jobs/transferir/claim.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/remote_jobs/transferir/receipt.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/remote_jobs/registro/claim.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/remote_jobs/registro/receipt.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/remote_jobs/etiquetas/claim.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/remote_jobs/etiquetas/receipt.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/remote_jobs/reconciliar/claim.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/remote_jobs/reconciliar/receipt.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/remote_jobs/persistir/claim.json"
+      },
+      {
+        "permiso": "storage.objects.get",
+        "objeto": "gs://bvl26-control-7f3a9c/audit/gold/run_id=bvl-cotizaciones-20261127-caaf78e014-20261129T070055Z/attempt_id=gold-t22-20261129T220000Z/remote_jobs/persistir/receipt.json"
+      }
+    ]
+  },
+  "roles_verificados_iam_rest": {
+    "roles/storage.objectViewer": {
+      "leido": true,
+      "permisos": 8,
+      "relevantes": [
+        "storage.objects.get",
+        "storage.objects.list"
+      ]
+    },
+    "roles/storage.objectCreator": {
+      "leido": true,
+      "permisos": 10,
+      "relevantes": [
+        "storage.objects.create"
+      ]
+    },
+    "roles/storage.objectAdmin": {
+      "leido": true,
+      "permisos": 32,
+      "relevantes": [
+        "storage.objects.create",
+        "storage.objects.delete",
+        "storage.objects.get",
+        "storage.objects.list"
+      ]
+    },
+    "roles/storage.objectUser": {
+      "leido": true,
+      "permisos": 28,
+      "relevantes": [
+        "storage.objects.create",
+        "storage.objects.delete",
+        "storage.objects.get",
+        "storage.objects.list"
+      ]
+    },
+    "roles/storage.legacyObjectReader": {
+      "leido": true,
+      "permisos": 1,
+      "relevantes": [
+        "storage.objects.get"
+      ]
+    },
+    "roles/storage.legacyBucketReader": {
+      "leido": true,
+      "permisos": 7,
+      "relevantes": [
+        "storage.objects.list"
+      ]
+    },
+    "roles/bigquery.dataViewer": {
+      "leido": true,
+      "permisos": 27,
+      "relevantes": [
+        "bigquery.tables.get"
+      ]
+    },
+    "roles/bigquery.readSessionUser": {
+      "leido": true,
+      "permisos": 5,
+      "relevantes": []
+    },
+    "roles/run.viewer": {
+      "leido": true,
+      "permisos": 50,
+      "relevantes": [
+        "run.executions.get"
+      ]
+    },
+    "roles/run.invoker": {
+      "leido": true,
+      "permisos": 3,
+      "relevantes": []
+    },
+    "roles/dataproc.worker": {
+      "leido": true,
+      "permisos": 61,
+      "relevantes": [
+        "storage.objects.create",
+        "storage.objects.delete",
+        "storage.objects.get",
+        "storage.objects.list"
+      ]
+    },
+    "roles/iam.serviceAccountUser": {
+      "leido": true,
+      "permisos": 5,
+      "relevantes": []
+    },
+    "projects/bvl-analytics-2026/roles/bvlBqFinalWriter": {
+      "leido": false,
+      "motivo": "GET https://iam.googleapis.com/v1/projects/bvl-analytics-2026/roles/bvlBqFinalWriter: HTTP 403: {\n  \"error\": {\n    \"code\": 403,\n    \"message\": \"You don't have p"
+    },
+    "projects/bvl-analytics-2026/roles/bvlBqStagingWriter": {
+      "leido": false,
+      "motivo": "GET https://iam.googleapis.com/v1/projects/bvl-analytics-2026/roles/bvlBqStagingWriter: HTTP 403: {\n  \"error\": {\n    \"code\": 403,\n    \"message\": \"You don't have"
+    },
+    "projects/bvl-analytics-2026/roles/bvlBqJobSubmitter": {
+      "leido": false,
+      "motivo": "GET https://iam.googleapis.com/v1/projects/bvl-analytics-2026/roles/bvlBqJobSubmitter: HTTP 403: {\n  \"error\": {\n    \"code\": 403,\n    \"message\": \"You don't have "
+    },
+    "projects/bvl-analytics-2026/roles/bvlBqLockReleaser": {
+      "leido": false,
+      "motivo": "GET https://iam.googleapis.com/v1/projects/bvl-analytics-2026/roles/bvlBqLockReleaser: HTTP 403: {\n  \"error\": {\n    \"code\": 403,\n    \"message\": \"You don't have "
+    },
+    "projects/bvl-analytics-2026/roles/bvlBqFinalDataReader": {
+      "leido": false,
+      "motivo": "GET https://iam.googleapis.com/v1/projects/bvl-analytics-2026/roles/bvlBqFinalDataReader: HTTP 403: {\n  \"error\": {\n    \"code\": 403,\n    \"message\": \"You don't ha"
+    },
+    "projects/bvl-analytics-2026/roles/bvlBqFinalJobReader": {
+      "leido": false,
+      "motivo": "GET https://iam.googleapis.com/v1/projects/bvl-analytics-2026/roles/bvlBqFinalJobReader: HTTP 403: {\n  \"error\": {\n    \"code\": 403,\n    \"message\": \"You don't hav"
+    },
+    "projects/bvl-analytics-2026/roles/bvlBqFinalMetadataReader": {
+      "leido": false,
+      "motivo": "GET https://iam.googleapis.com/v1/projects/bvl-analytics-2026/roles/bvlBqFinalMetadataReader: HTTP 403: {\n  \"error\": {\n    \"code\": 403,\n    \"message\": \"You don'"
+    }
+  },
+  "no_cubierto_aqui": [
+    "PEM local y renovacion_bloque4 (filas IAM reales)",
+    "REFERENCIAS_STAGING_GOLD/RELEASES_F8",
+    "inventario y cobertura IAM (politicas de buckets)",
+    "workflow describe",
+    "Dataproc/no_active"
+  ]
+}
